@@ -23,7 +23,12 @@
 # the server default; the route's `reasoning` value is the default for calls
 # that name no effort. `contextWindow` sizes compaction and the prefill budget,
 # so it must describe the deployed model: a value larger than the engine
-# accepts fails at request time, not at load.
+# accepts fails at request time, not at load. The models declare
+# `input: [text, image]` because the served DeepSeek model advertises image
+# input; a hand-declared model defaults to text alone and refuses an attached
+# image before sending. Remove `image` from a route whose gateway serves a
+# text-only model, or the provider rejects the request after the image is
+# already durable in the session.
 #
 # A large prefill can occupy the engine for minutes before it emits the first
 # stream chunk, and the adapter's default 300,000 ms idle timeout kills such a
@@ -59,6 +64,7 @@
             name: !!js process.env.SATARATA_MODEL
             contextWindow: !!js Number(process.env.SATARATA_CONTEXT_WINDOW ?? 1000000)
             maxTokens: !!js Number(process.env.SATARATA_MAX_TOKENS ?? 65536)
+            input: [text, image]
             reasoningEfforts:
               off:
               low: low
@@ -87,6 +93,7 @@
             name: !!js process.env.MAYA_MODEL
             contextWindow: !!js Number(process.env.MAYA_CONTEXT_WINDOW ?? 1000000)
             maxTokens: !!js Number(process.env.MAYA_MAX_TOKENS ?? 65536)
+            input: [text, image]
             reasoningEfforts:
               off:
               low: low
