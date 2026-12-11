@@ -6,7 +6,7 @@
  */
 import type { SidebarRightTabDefinition } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-locale/client'
-import { IconContextInjectionOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconContextInjectionOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 /** The tab kind this package owns. */
 export const PREFILL_KIND = 'prefill'

@@ -13,12 +13,12 @@ import AgentLoop from '@deepseek-ai/dsh-agent-loop'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { TokenUsage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, SESSION_FORMAT_VERSION, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { SessionId, type Session, type SessionEvent } from '@deepseek-ai/dsh-session'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import * as prefillContext from '@deepseek-ai/dsh-prefill-context'
 import type { Config } from '@deepseek-ai/dsh-prefill-context'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
-import { sessionAgent } from './session-agent.ts'
+import { sessionAgent, testSession } from './session-agent.ts'
 
 const SIGNAL = new AbortController().signal
 
@@ -52,15 +52,7 @@ async function mount(cwd: string, config: Config = {}): Promise<Fiber> {
 }
 
 function session(cwd: string, id = 'session', meta: { origin?: 'subagent' } = {}): Session {
-  const sessionId = SessionId(id)
-  return Session.create(sessionId, [], {
-    version: SESSION_FORMAT_VERSION,
-    id: sessionId,
-    createdAt: 0,
-    isSeeded: false,
-    cwd,
-    ...meta,
-  })
+  return testSession(id, cwd, meta)
 }
 
 function openTurn(subject: Session, turn: number): void {

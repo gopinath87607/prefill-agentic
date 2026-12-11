@@ -4,7 +4,7 @@
  * would show the bare label the registry captured when the tab opened.
  */
 import type { ReactNode } from 'react'
-import { IconContextInjectionOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { IconContextInjectionOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import css from './PrefillDashboard.module.css'
 
 /** Props of the chip title: the tab information hook it reads. */

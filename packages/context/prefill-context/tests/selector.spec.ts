@@ -6,7 +6,7 @@ import LlmRuntime, { LlmAdapter, ReasoningEffortId } from '@deepseek-ai/dsh-llm'
 import type {
   GenerateOptions, LlmResolvedModelInfo, StreamChunk,
 } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, SESSION_FORMAT_VERSION, type SessionEvent } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
 import { MAX_TIMER_DELAY_MS } from '@deepseek-ai/dsh-timeout'
 import { resolveConfig } from '../src/config.ts'
 import type { Config, ResolvedPrefillConfig } from '../src/config.ts'
@@ -20,7 +20,7 @@ import {
   type PrefillSelectionResult,
 } from '../src/selector.ts'
 import { MockAdapter, textResponse } from '../../../core/agent-loop/tests/mock-adapter.ts'
-import { sessionAgent } from './session-agent.ts'
+import { sessionAgent, testSession } from './session-agent.ts'
 
 let ctx: Context | undefined
 
@@ -34,14 +34,7 @@ function configured(overrides: Config = {}): ResolvedPrefillConfig {
 }
 
 function session(): Session {
-  const id = SessionId('prefill-selector')
-  return Session.create(id, [], {
-    version: SESSION_FORMAT_VERSION,
-    id,
-    createdAt: 0,
-    isSeeded: false,
-    cwd: '/workspace',
-  })
+  return testSession('prefill-selector', '/workspace')
 }
 
 function candidate(path: string, size: number | undefined): ScanCandidate {

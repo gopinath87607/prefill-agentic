@@ -109,7 +109,7 @@
       "path": "../ui-slots"
     },
     {
-      "path": "../ui-workspace"
+      "path": "../ui-workspace/tsconfig.client.json"
     },
     {
       "path": "../ui-sidebar-documentpreview/tsconfig.client.json"
@@ -124,7 +124,7 @@
       "path": "../ui-file-drag"
     },
     {
-      "path": "../../core/tool-executor-ptc"
+      "path": "../../core/tool-registry-ptc"
     },
     {
       "path": "../ui-context-menu"

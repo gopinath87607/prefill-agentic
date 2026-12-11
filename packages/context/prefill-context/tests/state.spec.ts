@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { TokenUsage } from '@deepseek-ai/dsh-llm'
-import { Session, SessionId, SESSION_FORMAT_VERSION, type SessionEvent } from '@deepseek-ai/dsh-session'
+import type { Session, SessionEvent } from '@deepseek-ai/dsh-session'
+import { testSession } from './session-agent.ts'
 import {
   applyPrefillAccountingEvent,
   applyPrefillLedgerEvent,
@@ -23,14 +24,7 @@ import {
 const ROOT = '/workspace'
 
 function session(): Session {
-  const id = SessionId('prefill-state')
-  return Session.create(id, [], {
-    version: SESSION_FORMAT_VERSION,
-    id,
-    createdAt: 0,
-    isSeeded: false,
-    cwd: ROOT,
-  })
+  return testSession('prefill-state', ROOT)
 }
 
 function appendPrefill(
