@@ -12,7 +12,13 @@ import type {
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { PrefillSelectionMode } from './config.ts'
 import type {
-  PrefillLedgerView, PrefillSavingsView, PrefillSelectionFallback, PrefillSelectionView,
+  PrefillLedgerView,
+  PrefillModelExchangeKind,
+  PrefillModelExchangeView,
+  PrefillRuntimeView,
+  PrefillSavingsView,
+  PrefillSelectionFallback,
+  PrefillSelectionView,
 } from './types.ts'
 
 /** Cordis plugin name and durable source kind. */
@@ -159,6 +165,26 @@ export interface PrefillAccounting {
   readonly selectorCalls: number
 }
 
+/** Maximum characters retained in one model-send or model-output preview. */
+const MAX_PREVIEW_CHARS = 4_000
+
+/** Maximum recent model sending/output records kept in the ledger projection. */
+const MAX_EXCHANGES = 12
+
+/** Pending metadata captured from `prefill/selection-request` until `prefill/selection` settles. */
+export interface PrefillPendingSelectionRequest {
+  /** Turn whose pre-step dispatched the selection call. */
+  readonly turn: number
+  /** Total eligible candidates found by the scan. */
+  readonly candidates: number
+  /** Candidate paths included in the selection prompt. */
+  readonly shown: number
+  /** Reasoning effort requested for the selection call, or null. */
+  readonly reasoningEffort: string | null
+  /** Bounded preview of the prompt sent to the selection model, or null. */
+  readonly requestPreview: string | null
+}
+
 /** Latest baseline selection, summarized for the ledger projection and dashboard. */
 export interface PrefillSelectionState {
   /** Turn whose pre-step ran the selection. */
@@ -181,6 +207,16 @@ export interface PrefillSelectionState {
   readonly durationMs: number | null
   /** Reported prompt and output tokens of the selection call. */
   readonly tokens: number
+  /** Total eligible candidates scanned, or null without a selection request. */
+  readonly candidates: number | null
+  /** Candidate paths shown in the selection prompt, or null without a selection request. */
+  readonly shown: number | null
+  /** Reasoning effort requested for the selection call, or null. */
+  readonly reasoningEffort: string | null
+  /** Bounded preview of the prompt sent to the selection model, or null. */
+  readonly requestPreview: string | null
+  /** Bounded preview of the raw text returned by the selection model, or null. */
+  readonly outputPreview: string | null
 }
 
 /** Projection state: the visible file snapshot the pre-step reconciles against. */
@@ -199,6 +235,14 @@ export interface PrefillLedgerState {
   readonly files: readonly PrefillFileEntry[]
   /** Latest baseline selection that produced or accompanies the visible snapshot. */
   readonly selection: PrefillSelectionState | null
+  /** Latest pending selection request awaiting its outcome event. */
+  readonly pendingSelectionRequest: PrefillPendingSelectionRequest | null
+  /** Active provider observed from `model/selection`, or null. */
+  readonly activeProvider: string | null
+  /** Active model id observed from `model/selection`, or null. */
+  readonly activeModel: string | null
+  /** Recent bounded records of prompts sent to models and outputs received from them. */
+  readonly exchanges: readonly PrefillModelExchangeView[]
 }
 
 /** Projection state: cumulative cache accounting that survives ledger resets. */
@@ -236,6 +280,14 @@ const selectionFallbackSchema = zod.union([
   zod.literal('invalid-response'),
 ])
 
+const pendingSelectionRequestSchema = zod.object({
+  turn: zod.number().int().positive(),
+  candidates: zod.number().int().nonnegative(),
+  shown: zod.number().int().nonnegative(),
+  reasoningEffort: zod.string().nullable(),
+  requestPreview: zod.string().nullable(),
+})
+
 const selectionStateSchema = zod.object({
   turn: zod.number().int().positive(),
   selection: zod.union([zod.literal('model'), zod.literal('deterministic')]),
@@ -247,7 +299,51 @@ const selectionStateSchema = zod.object({
   dropped: zod.number().int().nonnegative(),
   durationMs: zod.number().int().nonnegative().nullable(),
   tokens: zod.number().int().nonnegative(),
+  candidates: zod.number().int().nonnegative().nullable(),
+  shown: zod.number().int().nonnegative().nullable(),
+  reasoningEffort: zod.string().nullable(),
+  requestPreview: zod.string().nullable(),
+  outputPreview: zod.string().nullable(),
 })
+
+const exchangeKindSchema: zod.ZodType<PrefillModelExchangeKind> = zod.union([
+  zod.literal('prefill-send'),
+  zod.literal('user-send'),
+  zod.literal('selector-send'),
+  zod.literal('selector-output'),
+  zod.literal('model-output'),
+])
+
+const modelExchangeSchema: zod.ZodType<PrefillModelExchangeView> = zod.object({
+  seq: zod.number().int().nonnegative(),
+  kind: exchangeKindSchema,
+  turn: zod.number().int().positive().nullable(),
+  provider: zod.string().nullable(),
+  model: zod.string().nullable(),
+  summary: zod.string(),
+  preview: zod.string().nullable(),
+  thinkingPreview: zod.string().nullable(),
+  toolCalls: zod.array(zod.string()),
+  chars: zod.number().int().nonnegative(),
+  inputTokens: zod.number().int().nonnegative().nullable(),
+  outputTokens: zod.number().int().nonnegative().nullable(),
+}).strict()
+
+const runtimeViewSchema: zod.ZodType<PrefillRuntimeView> = zod.object({
+  platform: zod.string(),
+  cpuModel: zod.string(),
+  cpuCores: zod.number().int().nonnegative(),
+  totalMemoryBytes: zod.number().int().nonnegative(),
+  nodeVersion: zod.string(),
+  harnessVersion: zod.string(),
+  provider: zod.string().nullable(),
+  model: zod.string().nullable(),
+  endpoint: zod.string().nullable(),
+  endpointScope: zod.union([zod.literal('local'), zod.literal('remote'), zod.literal('unknown')]),
+  telemetryDisabled: zod.boolean(),
+  respectGitignore: zod.boolean(),
+  secretExclusionCount: zod.number().int().nonnegative(),
+}).strict()
 
 const changeSchema = zod.discriminatedUnion('action', [
   zod.object({ action: zod.literal('set'), entry: entrySchema }),
@@ -280,6 +376,10 @@ export const prefillLedgerStateSchema: zod.ZodType<PrefillLedgerState> = zod.obj
   messageSeqs: zod.array(zod.number().int().nonnegative()),
   files: zod.array(entrySchema),
   selection: selectionStateSchema.nullable(),
+  pendingSelectionRequest: pendingSelectionRequestSchema.nullable(),
+  activeProvider: zod.string().nullable(),
+  activeModel: zod.string().nullable(),
+  exchanges: zod.array(modelExchangeSchema),
 })
 
 /** Persisted-state validation for the cumulative cache accounting. */
@@ -316,6 +416,11 @@ const selectionViewSchema: zod.ZodType<PrefillSelectionView> = zod.object({
   dropped: zod.number().int().nonnegative(),
   durationMs: zod.number().int().nonnegative().nullable(),
   tokens: zod.number().int().nonnegative(),
+  candidates: zod.number().int().nonnegative().nullable(),
+  shown: zod.number().int().nonnegative().nullable(),
+  reasoningEffort: zod.string().nullable(),
+  requestPreview: zod.string().nullable(),
+  outputPreview: zod.string().nullable(),
 }).strict()
 
 /** File-snapshot schema served to clients; only the renderable fields cross the wire. */
@@ -328,6 +433,8 @@ export const prefillLedgerViewSchema: zod.ZodType<PrefillLedgerView> = zod.objec
     reason: zod.string().nullable(),
   }).strict()),
   selection: selectionViewSchema.nullable(),
+  exchanges: zod.array(modelExchangeSchema),
+  runtime: runtimeViewSchema.nullable(),
 }).strict()
 
 const EMPTY_ACCOUNTING: PrefillAccounting = {
@@ -362,6 +469,10 @@ export function initPrefillLedgerState(): PrefillLedgerState {
     messageSeqs: [],
     files: [],
     selection: null,
+    pendingSelectionRequest: null,
+    activeProvider: null,
+    activeModel: null,
+    exchanges: [],
   }
 }
 
@@ -415,27 +526,191 @@ function applyAssistantUsage(
   }
 }
 
+/** Truncate a preview string to {@link MAX_PREVIEW_CHARS}, marking real truncation. */
+function boundPreview(text: string): string | null {
+  const trimmed = text.trim()
+  if (trimmed.length === 0) return null
+  if (trimmed.length <= MAX_PREVIEW_CHARS) return trimmed
+  return `${trimmed.slice(0, MAX_PREVIEW_CHARS - 1)}…`
+}
+
+/** Extract joined text, reasoning/thinking, and tool-call names from content blocks. */
+function extractBlocks(blocks: readonly ContentBlock[]): {
+  text: string
+  thinking: string
+  toolCalls: string[]
+} {
+  const textParts: string[] = []
+  const thinkingParts: string[] = []
+  const toolCalls: string[] = []
+  for (const block of blocks) {
+    if (block.type === 'text') textParts.push(block.text)
+    else if (block.type === 'reasoning') thinkingParts.push(block.text)
+    else if (block.type === 'tool-call') toolCalls.push(block.name)
+  }
+  return {
+    text: textParts.join(''),
+    thinking: thinkingParts.join('\n'),
+    toolCalls,
+  }
+}
+
+/** Append one model exchange while capping the retained history to {@link MAX_EXCHANGES}. */
+function appendExchange(
+  current: readonly PrefillModelExchangeView[],
+  entry: PrefillModelExchangeView,
+): readonly PrefillModelExchangeView[] {
+  const next = [...current, entry]
+  return next.length <= MAX_EXCHANGES ? next : next.slice(next.length - MAX_EXCHANGES)
+}
+
+/** Total billed input tokens from one usage report, or null when omitted. */
+function billedInputOf(usage: TokenUsage | undefined): number | null {
+  if (usage === undefined) return null
+  return usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
+}
+
+/** Clear visible snapshot fields while preserving recent exchanges and active route. */
+function clearSnapshot(state: PrefillLedgerState): PrefillLedgerState {
+  return {
+    ...initPrefillLedgerState(),
+    activeProvider: state.activeProvider,
+    activeModel: state.activeModel,
+    exchanges: state.exchanges,
+  }
+}
+
 /**
- * Fold one committed session event into the visible file snapshot.
+ * Fold one committed session event into the visible file snapshot and recent
+ * model exchange log.
  *
  * A baseline replaces the snapshot and records its own sequence. An update
  * applies its transitions. A surface replacement that shadows any prefill
- * message clears the snapshot, so the next pre-step prepares a fresh baseline.
+ * message clears the snapshot, so the next pre-step prepares a fresh baseline,
+ * while retaining the recent model exchange log.
  * @param state - state covering every earlier event.
  * @param event - next committed event.
  * @returns the next state, or the same reference when the event is unrelated.
  */
 export function applyPrefillLedgerEvent(state: PrefillLedgerState, event: SessionEvent): PrefillLedgerState {
+  if (event.type === 'model/selection') {
+    const provider = event.data.provider
+    const model = event.data.model
+    if (state.activeProvider === provider && state.activeModel === model) return state
+    return { ...state, activeProvider: provider, activeModel: model }
+  }
+  if (event.type === 'prefill/selection-request') {
+    const requestText = event.data.messages.map(m => extractBlocks(m.content).text).join('\n\n')
+    const requestPreview = boundPreview(requestText)
+    const pending: PrefillPendingSelectionRequest = {
+      turn: event.data.turn,
+      candidates: event.data.candidates,
+      shown: event.data.shown,
+      reasoningEffort: event.data.reasoningEffort ?? null,
+      requestPreview,
+    }
+    const exchange: PrefillModelExchangeView = {
+      seq: event.seq,
+      kind: 'selector-send',
+      turn: event.data.turn,
+      provider: event.data.route.provider,
+      model: event.data.route.model,
+      summary: `${String(event.data.shown)} / ${String(event.data.candidates)} candidates`,
+      preview: requestPreview,
+      thinkingPreview: null,
+      toolCalls: [],
+      chars: requestText.length,
+      inputTokens: null,
+      outputTokens: null,
+    }
+    return {
+      ...state,
+      pendingSelectionRequest: pending,
+      exchanges: appendExchange(state.exchanges, exchange),
+    }
+  }
   if (event.type === 'prefill/selection') {
-    const selection = selectionStateOf(event.data)
-    return { ...state, selection }
+    const pending = state.pendingSelectionRequest?.turn === event.data.turn
+      ? state.pendingSelectionRequest
+      : null
+    const selection = selectionStateOf(event.data, pending)
+    const extracted = event.data.rawOutput === undefined
+      ? { text: '', thinking: '', toolCalls: [] }
+      : extractBlocks(event.data.rawOutput)
+    const summary = event.data.selection === 'model'
+      ? `${String(event.data.files.length)} files selected`
+      : `fallback: ${event.data.fallback ?? 'deterministic'}`
+    const exchange: PrefillModelExchangeView = {
+      seq: event.seq,
+      kind: 'selector-output',
+      turn: event.data.turn,
+      provider: event.data.provider ?? null,
+      model: event.data.model ?? null,
+      summary,
+      preview: boundPreview(extracted.text),
+      thinkingPreview: boundPreview(extracted.thinking),
+      toolCalls: extracted.toolCalls,
+      chars: extracted.text.length + extracted.thinking.length,
+      inputTokens: billedInputOf(event.data.usage),
+      outputTokens: event.data.usage?.outputTokens ?? null,
+    }
+    return {
+      ...state,
+      selection,
+      pendingSelectionRequest: null,
+      exchanges: appendExchange(state.exchanges, exchange),
+    }
+  }
+  if (event.type === 'assistant/message') {
+    const extracted = extractBlocks(event.data.message.content)
+    const parts: string[] = []
+    if (extracted.toolCalls.length > 0) parts.push(`${String(extracted.toolCalls.length)} tool call(s)`)
+    if (extracted.text.trim().length > 0) parts.push(`${String(extracted.text.length)} chars`)
+    if (extracted.thinking.trim().length > 0) parts.push(`${String(extracted.thinking.length)} thinking chars`)
+    if (event.data.interrupted === true) parts.push('interrupted')
+    const exchange: PrefillModelExchangeView = {
+      seq: event.seq,
+      kind: 'model-output',
+      turn: event.data.turn,
+      provider: state.activeProvider,
+      model: state.activeModel,
+      summary: parts.length > 0 ? parts.join(' · ') : 'empty response',
+      preview: boundPreview(extracted.text),
+      thinkingPreview: boundPreview(extracted.thinking),
+      toolCalls: extracted.toolCalls,
+      chars: extracted.text.length + extracted.thinking.length,
+      inputTokens: billedInputOf(event.data.usage),
+      outputTokens: event.data.usage?.outputTokens ?? null,
+    }
+    return {
+      ...state,
+      exchanges: appendExchange(state.exchanges, exchange),
+    }
   }
   if (event.type !== 'user/message') return state
   if (event.data.source.kind === name) {
     const source = parsePrefillSource(event.data.source)
     if (source === undefined) return state
+    const extracted = extractBlocks(event.data.content)
+    const exchange: PrefillModelExchangeView = {
+      seq: event.seq,
+      kind: 'prefill-send',
+      turn: source.scannedTurn,
+      provider: state.activeProvider,
+      model: state.activeModel,
+      summary: source.baseline === true
+        ? `baseline (${String(source.changes.filter(c => c.action === 'set').length)} files)`
+        : `delta (${String(source.changes.length)} changes)`,
+      preview: boundPreview(extracted.text),
+      thinkingPreview: null,
+      toolCalls: [],
+      chars: extracted.text.length,
+      inputTokens: null,
+      outputTokens: null,
+    }
     if (source.baseline === true) {
       return {
+        ...state,
         root: source.root,
         baselineSeq: event.seq,
         baselineAt: event.time,
@@ -443,22 +718,49 @@ export function applyPrefillLedgerEvent(state: PrefillLedgerState, event: Sessio
         messageSeqs: [event.seq],
         files: sortEntries(source.changes.flatMap(change => change.action === 'set' ? [change.entry] : [])),
         selection: state.selection?.turn === source.scannedTurn ? state.selection : null,
+        exchanges: appendExchange(state.exchanges, exchange),
       }
     }
-    if (state.root !== source.root || state.baselineAt === null) return initPrefillLedgerState()
+    if (state.root !== source.root || state.baselineAt === null) {
+      return {
+        ...clearSnapshot(state),
+        exchanges: appendExchange(state.exchanges, exchange),
+      }
+    }
     return {
       ...state,
       lastScanTurn: source.scannedTurn,
       messageSeqs: [...state.messageSeqs, event.seq],
       files: sortEntries(applyChanges(state.files, source.changes)),
+      exchanges: appendExchange(state.exchanges, exchange),
     }
   }
   const operation = event.surfaceOp
+  let nextState = state
   if (operation !== 'append'
     && state.messageSeqs.some(seq => operation.startSeq <= seq && seq <= operation.endSeq)) {
-    return initPrefillLedgerState()
+    nextState = clearSnapshot(state)
   }
-  return state
+  const extracted = extractBlocks(event.data.content)
+  if (extracted.text.trim().length === 0) return nextState
+  const exchange: PrefillModelExchangeView = {
+    seq: event.seq,
+    kind: 'user-send',
+    turn: null,
+    provider: nextState.activeProvider,
+    model: nextState.activeModel,
+    summary: `${String(extracted.text.length)} chars`,
+    preview: boundPreview(extracted.text),
+    thinkingPreview: null,
+    toolCalls: [],
+    chars: extracted.text.length,
+    inputTokens: null,
+    outputTokens: null,
+  }
+  return {
+    ...nextState,
+    exchanges: appendExchange(nextState.exchanges, exchange),
+  }
 }
 
 /**
@@ -551,7 +853,11 @@ function usageTokens(usage: TokenUsage | undefined): number {
 }
 
 /** Summarize one durable selection result for the ledger projection. */
-function selectionStateOf(data: PrefillSelectionEventData): PrefillSelectionState {
+function selectionStateOf(
+  data: PrefillSelectionEventData,
+  pending: PrefillPendingSelectionRequest | null,
+): PrefillSelectionState {
+  const outputText = data.rawOutput === undefined ? '' : extractBlocks(data.rawOutput).text
   return {
     turn: data.turn,
     selection: data.selection,
@@ -563,6 +869,11 @@ function selectionStateOf(data: PrefillSelectionEventData): PrefillSelectionStat
     dropped: data.dropped ?? 0,
     durationMs: data.durationMs ?? null,
     tokens: usageTokens(data.usage),
+    candidates: pending?.candidates ?? null,
+    shown: pending?.shown ?? null,
+    reasoningEffort: pending?.reasoningEffort ?? null,
+    requestPreview: pending?.requestPreview ?? null,
+    outputPreview: boundPreview(outputText),
   }
 }
 
@@ -601,11 +912,15 @@ export function prefillSavingsView(accounting: PrefillAccounting, tokensPerSecon
 }
 
 /**
- * Client view of the visible file snapshot.
+ * Client view of the visible file snapshot, recent model I/O, and runtime posture.
  * @param state - folded ledger state.
- * @returns the renderable root, scan turn, file sizes, and latest selection.
+ * @param runtime - host device, runtime, and privacy posture, or null when omitted.
+ * @returns the renderable root, scan turn, file sizes, latest selection, exchanges, and runtime info.
  */
-export function prefillLedgerView(state: PrefillLedgerState): PrefillLedgerView {
+export function prefillLedgerView(
+  state: PrefillLedgerState,
+  runtime: PrefillRuntimeView | null = null,
+): PrefillLedgerView {
   return {
     root: state.root,
     lastScanTurn: state.lastScanTurn,
@@ -615,6 +930,8 @@ export function prefillLedgerView(state: PrefillLedgerState): PrefillLedgerView 
       reason: entry.reason ?? null,
     })),
     selection: state.selection === null ? null : selectionView(state.selection),
+    exchanges: state.exchanges,
+    runtime,
   }
 }
 
@@ -630,6 +947,11 @@ function selectionView(selection: PrefillSelectionState): PrefillSelectionView {
     dropped: selection.dropped,
     durationMs: selection.durationMs,
     tokens: selection.tokens,
+    candidates: selection.candidates,
+    shown: selection.shown,
+    reasoningEffort: selection.reasoningEffort,
+    requestPreview: selection.requestPreview,
+    outputPreview: selection.outputPreview,
   }
 }
 

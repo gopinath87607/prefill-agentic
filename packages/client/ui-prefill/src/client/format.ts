@@ -61,7 +61,8 @@ export function formatDuration(ms: number, t: PrefillTranslate): string {
 export function formatBytes(bytes: number, t: PrefillTranslate): string {
   if (bytes < 1024) return t('bytes.b', { value: bytes })
   if (bytes < 1024 * 1024) return t('bytes.kb', { value: Math.round(bytes / 1024 * 10) / 10 })
-  return t('bytes.mb', { value: Math.round(bytes / (1024 * 1024) * 10) / 10 })
+  if (bytes < 1024 * 1024 * 1024) return t('bytes.mb', { value: Math.round(bytes / (1024 * 1024) * 10) / 10 })
+  return t('bytes.gb', { value: Math.round(bytes / (1024 * 1024 * 1024) * 10) / 10 })
 }
 
 /**

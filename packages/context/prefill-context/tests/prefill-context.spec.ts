@@ -571,7 +571,7 @@ describe('workspace snapshots', () => {
       savedMs: 0,
       tokensPerSecond: 500,
     })
-    expect(values().prefillLedger).toEqual({
+    expect(values().prefillLedger).toMatchObject({
       root: cwd,
       lastScanTurn: 1,
       files: [{ path: 'a.ts', bytes: 'export const a = 1\n'.length, reason: null }],
@@ -586,7 +586,22 @@ describe('workspace snapshots', () => {
         dropped: 0,
         durationMs: null,
         tokens: 0,
+        candidates: null,
+        shown: null,
+        reasoningEffort: null,
+        requestPreview: null,
+        outputPreview: null,
       },
+      runtime: {
+        harnessVersion: '0.2.3-alpha.4',
+        telemetryDisabled: true,
+        respectGitignore: true,
+      },
+      exchanges: [
+        expect.objectContaining({ kind: 'user-send' }),
+        expect.objectContaining({ kind: 'selector-output' }),
+        expect.objectContaining({ kind: 'prefill-send' }),
+      ],
     })
 
     // The baseline request carried no cached prefill prefix, so its own

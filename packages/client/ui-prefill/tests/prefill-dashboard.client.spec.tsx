@@ -62,6 +62,11 @@ const SELECTION: PrefillSelectionView = {
   dropped: 1,
   durationMs: 1_200,
   tokens: 300,
+  candidates: 10,
+  shown: 8,
+  reasoningEffort: 'off',
+  requestPreview: 'User request:\nCheck prefill',
+  outputPreview: '{"files":[{"path":"src/a.ts","reason":"entry point"}]}',
 }
 
 const LEDGER: PrefillLedgerView = {
@@ -73,6 +78,51 @@ const LEDGER: PrefillLedgerView = {
     { path: 'assets/big.bin', bytes: 2_621_440, reason: null },
   ],
   selection: SELECTION,
+  exchanges: [
+    {
+      seq: 1,
+      kind: 'prefill-send',
+      turn: 2,
+      provider: 'maya',
+      model: 'deepseek-v4.1-flash',
+      summary: 'baseline (3 files)',
+      preview: '<prefill-context kind="baseline">',
+      thinkingPreview: null,
+      toolCalls: [],
+      chars: 4096,
+      inputTokens: null,
+      outputTokens: null,
+    },
+    {
+      seq: 2,
+      kind: 'model-output',
+      turn: 2,
+      provider: 'maya',
+      model: 'deepseek-v4.1-flash',
+      summary: '1 tool call(s) · 42 chars',
+      preview: 'All checks passed cleanly.',
+      thinkingPreview: 'Verifying local prefill snapshot first.',
+      toolCalls: ['read_file'],
+      chars: 81,
+      inputTokens: 4100,
+      outputTokens: 20,
+    },
+  ],
+  runtime: {
+    platform: 'linux / x64',
+    cpuModel: 'AMD Ryzen',
+    cpuCores: 16,
+    totalMemoryBytes: 68_719_476_736,
+    nodeVersion: 'v24.22.2',
+    harnessVersion: '0.2.3-alpha.4',
+    provider: 'maya',
+    model: 'deepseek-v4.1-flash',
+    endpoint: 'http://127.0.0.1:8080/v1',
+    endpointScope: 'local',
+    telemetryDisabled: true,
+    respectGitignore: true,
+    secretExclusionCount: 40,
+  },
 }
 
 const USAGE: TokenUsageProjection = {
@@ -206,12 +256,36 @@ describe('prefill dashboard', () => {
   })
 
   it('reports an empty scan and a scan without a recorded turn', () => {
-    renderDashboard({ prefillLedger: { root: '/work', lastScanTurn: null, files: [], selection: null } })
+    renderDashboard({
+      prefillLedger: { root: '/work', lastScanTurn: null, files: [], selection: null, exchanges: [], runtime: null },
+    })
 
     expect(screen.getByText('Prefilled files (0)')).toBeTruthy()
     expect(screen.getByText('The last scan included no files.')).toBeTruthy()
     expect(screen.getByText('None')).toBeTruthy()
     expect(screen.queryByRole('heading', { name: 'Latest selection' })).toBeNull()
+    expect(screen.getByText('No model requests or outputs have been recorded yet.')).toBeTruthy()
+  })
+
+  it('renders device, privacy posture, and model sending/outputs details', () => {
+    renderDashboard({ prefillLedger: LEDGER })
+
+    const runtime = within(screen.getByRole('region', { name: 'Device and privacy' }))
+    expect(runtime.getByText('Local only')).toBeTruthy()
+    expect(runtime.getByText('Telemetry off')).toBeTruthy()
+    expect(runtime.getByText('40 secret exclusions')).toBeTruthy()
+    expect(runtime.getByText('linux / x64')).toBeTruthy()
+    expect(runtime.getByText('AMD Ryzen (16 cores)')).toBeTruthy()
+    expect(runtime.getByText('64 GB')).toBeTruthy()
+    expect(runtime.getByText('0.2.3-alpha.4')).toBeTruthy()
+    expect(runtime.getByText('http://127.0.0.1:8080/v1')).toBeTruthy()
+
+    const exchanges = within(screen.getByRole('region', { name: 'Model sending and outputs' }))
+    expect(exchanges.getByText('Model output')).toBeTruthy()
+    expect(exchanges.getByText('Prefill sent')).toBeTruthy()
+    expect(exchanges.getByText('All checks passed cleanly.')).toBeTruthy()
+    expect(exchanges.getByText('Verifying local prefill snapshot first.')).toBeTruthy()
+    expect(exchanges.getByText('Tools: read_file')).toBeTruthy()
   })
 
   it('reports token usage before the first sample and context pressure without a window', () => {

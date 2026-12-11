@@ -10,7 +10,14 @@
 import type { ReactNode } from 'react'
 import type { TranslateNS } from '@deepseek-ai/dsh-client-locale/client'
 import type {
-  PrefillLedgerView, PrefillSavingsView, PrefillSelectionFallback, PrefillSelectionView,
+  PrefillEndpointScope,
+  PrefillLedgerView,
+  PrefillModelExchangeKind,
+  PrefillModelExchangeView,
+  PrefillRuntimeView,
+  PrefillSavingsView,
+  PrefillSelectionFallback,
+  PrefillSelectionView,
 } from '@deepseek-ai/dsh-prefill-context/client'
 import type { ContextPressureProjection, TokenUsageProjection } from '@deepseek-ai/dsh-token-meter/client'
 import type { PrefillKey } from './locales.ts'
@@ -158,6 +165,120 @@ function FilesSection({ ledger, t }: {
   )
 }
 
+/** Localized badge label for each inference endpoint scope. */
+const ENDPOINT_SCOPE_KEYS = {
+  local: 'runtime.scope.local',
+  remote: 'runtime.scope.remote',
+  unknown: 'runtime.scope.unknown',
+} satisfies Record<PrefillEndpointScope, PrefillKey>
+
+/** Localized label for each recorded model exchange kind. */
+const EXCHANGE_KIND_KEYS = {
+  'prefill-send': 'exchanges.kind.prefill-send',
+  'user-send': 'exchanges.kind.user-send',
+  'selector-send': 'exchanges.kind.selector-send',
+  'selector-output': 'exchanges.kind.selector-output',
+  'model-output': 'exchanges.kind.model-output',
+} satisfies Record<PrefillModelExchangeKind, PrefillKey>
+
+/** Host device, runtime, active engine route, and privacy posture. */
+function RuntimeSection({ runtime, t }: {
+  readonly runtime: PrefillRuntimeView
+  readonly t: PrefillTranslate
+}): ReactNode {
+  const route = runtime.provider === null && runtime.model === null
+    ? t('value.none')
+    : [runtime.provider, runtime.model].filter(part => part !== null).join(' / ')
+  return (
+    <>
+      <div className={css.badges}>
+        <span className={css.badge}>{t(ENDPOINT_SCOPE_KEYS[runtime.endpointScope])}</span>
+        <span className={css.badge}>
+          {runtime.telemetryDisabled ? t('runtime.telemetryOff') : t('runtime.telemetryOn')}
+        </span>
+        <span className={css.badge}>
+          {t('runtime.secretRules', { count: formatCount(runtime.secretExclusionCount) })}
+        </span>
+        <span className={css.badge}>
+          {runtime.respectGitignore ? t('runtime.gitignoreOn') : t('runtime.gitignoreOff')}
+        </span>
+      </div>
+      <dl className={css.meta}>
+        <MetaRow label={t('runtime.route')}>{route}</MetaRow>
+        <MetaRow label={t('runtime.endpoint')}>
+          <span className={css.path}>{runtime.endpoint ?? t('value.none')}</span>
+        </MetaRow>
+        <MetaRow label={t('runtime.platform')}>{runtime.platform}</MetaRow>
+        <MetaRow label={t('runtime.cpu')}>
+          {t('runtime.cpuValue', { model: runtime.cpuModel, cores: formatCount(runtime.cpuCores) })}
+        </MetaRow>
+        <MetaRow label={t('runtime.memory')}>{formatBytes(runtime.totalMemoryBytes, t)}</MetaRow>
+        <MetaRow label={t('runtime.node')}>{runtime.nodeVersion}</MetaRow>
+        <MetaRow label={t('runtime.harness')}>{runtime.harnessVersion}</MetaRow>
+      </dl>
+    </>
+  )
+}
+
+/** Recent prompts sent to models and outputs received from them, newest first. */
+function ExchangesSection({ exchanges, t }: {
+  readonly exchanges: readonly PrefillModelExchangeView[]
+  readonly t: PrefillTranslate
+}): ReactNode {
+  if (exchanges.length === 0) {
+    return <p className={css.note}>{t('exchanges.empty')}</p>
+  }
+  const recentFirst = [...exchanges].reverse()
+  return (
+    <ul className={css.exchanges}>
+      {recentFirst.map((item) => {
+        const route = item.provider !== null && item.model !== null
+          ? `${item.provider} / ${item.model}`
+          : item.model ?? item.provider
+        return (
+          <li key={item.seq} className={css.exchange}>
+            <div className={css.exchangeHeader}>
+              <span className={css.exchangeKind}>{t(EXCHANGE_KIND_KEYS[item.kind])}</span>
+              <span className={css.exchangeMeta}>
+                {item.turn === null ? null : `${t('savings.turn', { turn: item.turn })} · `}
+                {t('exchanges.chars', { count: formatCount(item.chars) })}
+              </span>
+            </div>
+            <span className={css.exchangeMeta}>
+              {route === null ? item.summary : `${route} · ${item.summary}`}
+            </span>
+            {item.inputTokens !== null && item.outputTokens !== null ? (
+              <span className={css.exchangeMeta}>
+                {t('exchanges.tokens', {
+                  input: formatCount(item.inputTokens),
+                  output: formatCount(item.outputTokens),
+                })}
+              </span>
+            ) : null}
+            {item.toolCalls.length === 0 ? null : (
+              <span className={css.exchangeMeta}>
+                {t('exchanges.tools', { tools: item.toolCalls.join(', ') })}
+              </span>
+            )}
+            {item.thinkingPreview === null ? null : (
+              <details className={css.details}>
+                <summary className={css.detailsSummary}>{t('exchanges.thinking')}</summary>
+                <pre className={css.pre}>{item.thinkingPreview}</pre>
+              </details>
+            )}
+            {item.preview === null ? null : (
+              <details className={css.details}>
+                <summary className={css.detailsSummary}>{t('exchanges.payload')}</summary>
+                <pre className={css.pre}>{item.preview}</pre>
+              </details>
+            )}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
 /** Which method ordered the latest baseline, its route and cost, and any fallback. */
 function SelectionSection({ selection, t }: {
   readonly selection: PrefillSelectionView
@@ -174,6 +295,17 @@ function SelectionSection({ selection, t }: {
           {selection.selection === 'model' ? t('selection.model') : t('selection.deterministic')}
         </MetaRow>
         <MetaRow label={t('selection.route')}>{route}</MetaRow>
+        {selection.candidates === null || selection.shown === null ? null : (
+          <MetaRow label={t('selection.candidatesLabel')}>
+            {t('selection.candidates', {
+              shown: formatCount(selection.shown),
+              total: formatCount(selection.candidates),
+            })}
+          </MetaRow>
+        )}
+        {selection.reasoningEffort === null ? null : (
+          <MetaRow label={t('selection.reasoning')}>{selection.reasoningEffort}</MetaRow>
+        )}
         <MetaRow label={t('selection.chosen')}>{formatCount(selection.files.length)}</MetaRow>
         {selection.dropped === 0 ? null : (
           <MetaRow label={t('selection.dropped')}>{formatCount(selection.dropped)}</MetaRow>
@@ -191,6 +323,18 @@ function SelectionSection({ selection, t }: {
             {selection.detail === null ? null : <p className={css.note}>{selection.detail}</p>}
           </>
         )}
+      {selection.requestPreview === null ? null : (
+        <details className={css.details}>
+          <summary className={css.detailsSummary}>{t('selection.requestPreview')}</summary>
+          <pre className={css.pre}>{selection.requestPreview}</pre>
+        </details>
+      )}
+      {selection.outputPreview === null ? null : (
+        <details className={css.details}>
+          <summary className={css.detailsSummary}>{t('selection.outputPreview')}</summary>
+          <pre className={css.pre}>{selection.outputPreview}</pre>
+        </details>
+      )}
       <p className={css.note}>{t('selection.note')}</p>
     </div>
   )
@@ -290,6 +434,12 @@ export function PrefillDashboard({ useProjection, t }: PrefillDashboardProps): R
   return (
     <div className={css.panel}>
       <div className={css.content}>
+        {ledger?.runtime === undefined || ledger.runtime === null ? null : (
+          <section className={css.section} aria-label={t('runtime.title')}>
+            <h2 className={css.heading}>{t('runtime.title')}</h2>
+            <RuntimeSection runtime={ledger.runtime} t={t} />
+          </section>
+        )}
         <section className={css.section} aria-label={t('savings.title')}>
           <h2 className={css.heading}>{t('savings.title')}</h2>
           {savings === undefined
@@ -300,6 +450,12 @@ export function PrefillDashboard({ useProjection, t }: PrefillDashboardProps): R
             ? null
             : <SelectionSection selection={ledger.selection} t={t} />}
         </section>
+        {ledger === undefined ? null : (
+          <section className={css.section} aria-label={t('exchanges.title')}>
+            <h2 className={css.heading}>{t('exchanges.title')}</h2>
+            <ExchangesSection exchanges={ledger.exchanges} t={t} />
+          </section>
+        )}
         <section className={css.section} aria-label={t('tokens.title')}>
           <h2 className={css.heading}>{t('tokens.title')}</h2>
           <TokensSection usage={usage} t={t} />

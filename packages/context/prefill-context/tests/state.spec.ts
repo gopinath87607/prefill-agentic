@@ -122,7 +122,11 @@ describe('prefill ledger fold', () => {
 
     const foreign = appendPrefill(subject, 'z'.repeat(40), { scannedTurn: 2, root: '/elsewhere', changes: [] })
 
-    expect(applyPrefillLedgerEvent(ledger, foreign)).toEqual(initPrefillLedgerState())
+    const cleared = applyPrefillLedgerEvent(ledger, foreign)
+    expect(cleared.root).toBeNull()
+    expect(cleared.baselineSeq).toBeNull()
+    expect(cleared.files).toEqual([])
+    expect(cleared.exchanges.length).toBe(2)
   })
 
   it('clears the snapshot when a surface replacement shadows a prefill message', () => {
@@ -137,7 +141,11 @@ describe('prefill ledger fold', () => {
       sourceEventSeqs: [baseline.seq],
     })
 
-    expect(applyPrefillLedgerEvent(ledger, replacement)).toEqual(initPrefillLedgerState())
+    const cleared = applyPrefillLedgerEvent(ledger, replacement)
+    expect(cleared.root).toBeNull()
+    expect(cleared.baselineSeq).toBeNull()
+    expect(cleared.files).toEqual([])
+    expect(cleared.exchanges.at(-1)?.kind).toBe('user-send')
   })
 
   it('records the latest selection and preserves file reasons through a same-turn baseline', () => {
@@ -167,6 +175,11 @@ describe('prefill ledger fold', () => {
       dropped: 0,
       durationMs: 12,
       tokens: 35,
+      candidates: null,
+      shown: null,
+      reasoningEffort: null,
+      requestPreview: null,
+      outputPreview: null,
     })
     expect(ledger.files).toEqual([
       { path: 'a.ts', version: null, digest: 'a', bytes: 1, reason: 'defines a' },
@@ -203,6 +216,11 @@ describe('prefill ledger fold', () => {
       dropped: 0,
       durationMs: null,
       tokens: 0,
+      candidates: null,
+      shown: null,
+      reasoningEffort: null,
+      requestPreview: null,
+      outputPreview: null,
     })
   })
 
@@ -245,7 +263,7 @@ describe('prefill ledger fold', () => {
     expect(applyPrefillAccountingEvent(accounting, invalid, 4)).toBe(accounting)
   })
 
-  it('keeps the snapshot for unrelated events and uncovered replacements', () => {
+  it('keeps the snapshot for unrelated events and records user sends in exchanges', () => {
     const subject = session()
     const { ledger } = baselined(subject, 'x'.repeat(8))
     const unrelated = subject.append('user/message', createUserMessage({
@@ -254,7 +272,13 @@ describe('prefill ledger fold', () => {
     }), { surfaceOp: 'append' })
 
     expect(applyPrefillLedgerEvent(ledger, subject.append('turn/start', { turn: 1 }))).toBe(ledger)
-    expect(applyPrefillLedgerEvent(ledger, unrelated)).toBe(ledger)
+    const afterUser = applyPrefillLedgerEvent(ledger, unrelated)
+    expect(afterUser.files).toEqual(ledger.files)
+    expect(afterUser.exchanges.at(-1)).toMatchObject({
+      kind: 'user-send',
+      preview: 'ordinary request',
+      chars: 16,
+    })
   })
 })
 
@@ -595,6 +619,21 @@ describe('savings and ledger views', () => {
       lastScanTurn: 1,
       files: [{ path: 'nested/a.ts', bytes: 12, reason: null }],
       selection: null,
+      exchanges: [{
+        seq: 0,
+        kind: 'prefill-send',
+        turn: 1,
+        provider: null,
+        model: null,
+        summary: 'baseline (1 files)',
+        preview: 'xxxxxxxx',
+        thinkingPreview: null,
+        toolCalls: [],
+        chars: 8,
+        inputTokens: null,
+        outputTokens: null,
+      }],
+      runtime: null,
     })
   })
 })
@@ -644,6 +683,8 @@ describe('projection schemas', () => {
       lastScanTurn: 1,
       files: [{ path: 'a.ts', bytes: 3, reason: null }],
       selection: null,
+      exchanges: [],
+      runtime: null,
     }
     expect(prefillLedgerViewSchema.parse(view)).toEqual(view)
     expect(prefillLedgerViewSchema.safeParse({ ...view, extra: true }).success).toBe(false)

@@ -54,8 +54,15 @@
       - '!.env.example'
       - '*.pem'
       - '*.key'
+      - '*.crt'
       - '*.p12'
       - '*.pfx'
+      - '*.jks'
+      - '*.keystore'
+      - '*.secret'
+      - '*.secrets'
+      - 'id_rsa*'
+      - 'id_ed25519*'
       - '*.lock'
       - '*-lock.json'
       - '*-lock.yaml'
@@ -64,3 +71,27 @@
       - '*.min.css'
       - '*.map'
       - '*.generated.*'
+
+# Full-privacy hardening: disable outbound telemetry, cloud session logs,
+# cloud plugin inventory, and cloud DeepSeek API routes so every prompt, file
+# snapshot, and model output stays on your configured local/private engine.
+- id: session-telemetry-otel
+  disabled: true
+
+- id: session-log-deepseek
+  disabled: true
+
+- id: plugin-package-inventory-deepseek
+  disabled: true
+
+- id: web-search-deepseek
+  disabled: true
+
+- id: web-deepseek-api
+  disabled: true
+
+- id: llm-deepseek
+  disabled: true
+
+- id: llm-deepseek-account
+  disabled: true

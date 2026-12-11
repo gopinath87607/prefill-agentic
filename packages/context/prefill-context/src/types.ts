@@ -88,10 +88,90 @@ export interface PrefillSelectionView {
   durationMs: number | null
   /** Reported prompt and output tokens of the selection call. */
   tokens: number
+  /** Total candidate files discovered by the scan, or null without a selection request. */
+  candidates: number | null
+  /** Candidate paths included in the selection prompt, or null without a selection request. */
+  shown: number | null
+  /** Reasoning effort requested for the selection call, or null when unset. */
+  reasoningEffort: string | null
+  /** Bounded preview of the prompt sent to the selection model, or null. */
+  requestPreview: string | null
+  /** Bounded preview of the raw text output returned by the selection model, or null. */
+  outputPreview: string | null
+}
+
+/** Direction and kind of one recorded model exchange. */
+export type PrefillModelExchangeKind =
+  | 'prefill-send'
+  | 'user-send'
+  | 'selector-send'
+  | 'selector-output'
+  | 'model-output'
+
+/** One bounded record of what was sent to a model or returned by it. */
+export interface PrefillModelExchangeView {
+  /** Session event sequence number for stable ordering. */
+  seq: number
+  /** Direction and kind of exchange. */
+  kind: PrefillModelExchangeKind
+  /** Turn number when known, or null. */
+  turn: number | null
+  /** Provider route when known, or null. */
+  provider: string | null
+  /** Exact model id when known, or null. */
+  model: string | null
+  /** Short summary line describing the message or settlement. */
+  summary: string
+  /** Bounded preview of the sent payload or returned text, or null when empty. */
+  preview: string | null
+  /** Bounded preview of reasoning/thinking output when present, or null. */
+  thinkingPreview: string | null
+  /** Tool names called in a model output, empty for other kinds. */
+  toolCalls: readonly string[]
+  /** Full character length of the text content before truncation. */
+  chars: number
+  /** Reported total input tokens when available, or null. */
+  inputTokens: number | null
+  /** Reported output tokens when available, or null. */
+  outputTokens: number | null
+}
+
+/** Network scope of the active inference endpoint. */
+export type PrefillEndpointScope = 'local' | 'remote' | 'unknown'
+
+/** Host device, runtime, and privacy posture observed by the harness. */
+export interface PrefillRuntimeView {
+  /** Operating system platform and CPU architecture (for example `linux / x64`). */
+  platform: string
+  /** Primary CPU model reported by the host OS. */
+  cpuModel: string
+  /** Logical CPU core count. */
+  cpuCores: number
+  /** Total physical host memory in bytes. */
+  totalMemoryBytes: number
+  /** Node.js runtime version string. */
+  nodeVersion: string
+  /** Harness version string. */
+  harnessVersion: string
+  /** Configured default provider name, or null when unset. */
+  provider: string | null
+  /** Configured default model id, or null when unset. */
+  model: string | null
+  /** Sanitized inference endpoint URL (without credentials), or null when unset. */
+  endpoint: string | null
+  /** Whether the configured endpoint targets a local/private host, a remote host, or is unknown. */
+  endpointScope: PrefillEndpointScope
+  /** Whether OTel session telemetry is disabled in this runtime. */
+  telemetryDisabled: boolean
+  /** Whether `.gitignore` filtering is active for prefill scans. */
+  respectGitignore: boolean
+  /** Number of active secret/file exclusion rules (names and patterns). */
+  secretExclusionCount: number
 }
 
 /**
- * Files represented by the visible prefill snapshot.
+ * Files represented by the visible prefill snapshot, recent model I/O, and
+ * host device/privacy posture.
  *
  * The list is the ledger the pre-step reconciles against, so it names exactly
  * the files whose contents the model received. It is excluded from Session
@@ -106,6 +186,10 @@ export interface PrefillLedgerView {
   files: readonly PrefillFileView[]
   /** Latest baseline selection, or null before the first baseline. */
   selection: PrefillSelectionView | null
+  /** Recent bounded records of prompts sent to models and outputs received from them. */
+  exchanges: readonly PrefillModelExchangeView[]
+  /** Host device, runtime, and privacy posture, or null when unavailable. */
+  runtime: PrefillRuntimeView | null
 }
 
 declare module '@deepseek-ai/dsh-session-projection/types' {

@@ -19,7 +19,8 @@ The baseline is chosen by a model, not by directory position. The harness scans 
 - **Durable by construction.** Snapshot messages and selection calls are session events: resume rebuilds them, replay reproduces them, and compaction replaces them like any other message.
 - **Bounded work.** Token budgets, file caps, depth and entry limits, gitignore-aware scanning, and credential-like exclusions keep every scan predictable.
 - **Safe fallback.** A timeout, a missing route, or an unusable answer falls back to deterministic shallow-first order with a recorded reason.
-- **Visible payoff.** The dashboard reports prefilled files, selection reasons, cache hit, token buckets, net saved tokens, and estimated time saved.
+- **Full-privacy by default.** `prefill.patch.yml` disables outbound OTLP telemetry, cloud session log uploads, cloud plugin inventory fetches, cloud DeepSeek web search/fetch APIs, and cloud DeepSeek LLM routes, and excludes common secret, key, certificate, and keystore files from prefill scans.
+- **Visible payoff and full model I/O.** The dashboard reports host device and privacy posture, prefilled files, selection reasons, selector request/output previews, recent model sends and outputs (including thinking and tool calls), cache hit, token buckets, net saved tokens, and estimated time saved.
 
 <a id="run"></a><a id="run-from-source"></a>
 
@@ -99,8 +100,10 @@ The route is the configured `selectorProvider`/`selectorModel` pair when both ar
 
 The Web UI ships a Prefill dashboard as a page on the right sidebar; open the guide page and choose **Prefill dashboard**. Every figure comes from host-computed session projections, so the page reports what the harness recorded rather than an estimate rebuilt in the browser.
 
+- **Device and privacy**: endpoint scope (`Local only` vs `Remote`), telemetry status, secret exclusion count, `.gitignore` status, active provider/model and sanitized endpoint, OS/arch, CPU model and core count, physical memory, Node.js version, and DeepSeek Harness version (`0.2.3-alpha.4`).
 - **Prefill**: files in the visible snapshot, visible prefill tokens, every prefill token the session introduced, provider-reported cached prompt tokens, selection calls and their tokens, net tokens saved, and estimated time saved.
-- **Latest selection**: `Model` or `Deterministic`, the provider and model, chosen and dropped counts, duration, tokens, and the fallback reason with its diagnostic.
+- **Latest selection**: `Model` or `Deterministic`, the provider and model, candidates shown/total, reasoning effort, chosen and dropped counts, duration, tokens, collapsible previews of the prompt sent to the selector and its raw output, and any fallback reason with its diagnostic.
+- **Model sending and outputs**: recent chronological records of every prefill snapshot sent, user prompt sent, selector request/output, and assistant response — with route, character and token counts, tool calls, and collapsible payload and thinking previews.
 - **Cache and tokens**: uncached input, cached input, cache write, and output buckets for the session and the newest request, with the prompt total and cache-hit ratio.
 - **Context**: the next request's projected prompt against the newest advertised context window.
 

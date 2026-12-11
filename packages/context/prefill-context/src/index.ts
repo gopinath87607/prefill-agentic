@@ -5,6 +5,7 @@
  * @module @deepseek-ai/dsh-prefill-context
  */
 
+import { arch, cpus, platform, totalmem } from 'node:os'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent, ModelSelection, PreStepDecision } from '@deepseek-ai/dsh-agent'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
@@ -37,7 +38,9 @@ import {
 import type {
   PrefillAccounting, PrefillContextSource, PrefillLedgerState, PrefillSelectionFile,
 } from './state.ts'
-import type { PrefillLedgerView, PrefillSavingsView } from './types.ts'
+import type {
+  PrefillEndpointScope, PrefillLedgerView, PrefillRuntimeView, PrefillSavingsView,
+} from './types.ts'
 
 export { Config, name }
 export { PREFILL_GUIDANCE } from './render.ts'
@@ -45,15 +48,19 @@ export { PREFILL_SELECTION_SYSTEM } from './selector.ts'
 export { PREFILL_SELECTION_TIMEOUT_CODE } from './state.ts'
 export type {
   PrefillAccounting, PrefillAccountingState, PrefillContextSource, PrefillFileEntry, PrefillLedgerState,
-  PrefillSelectionEventData, PrefillSelectionFile, PrefillSelectionOutcome,
+  PrefillPendingSelectionRequest, PrefillSelectionEventData, PrefillSelectionFile, PrefillSelectionOutcome,
   PrefillSelectionRequestEventData, PrefillSelectionState,
 } from './state.ts'
 export type { PrefillSelectionInput, PrefillSelectionResult } from './selector.ts'
 export type { PrefillSelectionMode } from './config.ts'
 export type {
-  PrefillFileView, PrefillLedgerView, PrefillSavingsView,
+  PrefillEndpointScope, PrefillFileView, PrefillLedgerView, PrefillModelExchangeKind,
+  PrefillModelExchangeView, PrefillRuntimeView, PrefillSavingsView,
   PrefillSelectionFallback, PrefillSelectionFileView, PrefillSelectionView,
 } from './types.ts'
+
+/** DeepSeek Harness release version reported in runtime diagnostics. */
+const HARNESS_VERSION = '0.2.3-alpha.4'
 
 /** Services required to observe turns, resolve the workspace, and persist the ledger. */
 export const inject = ['agents', 'workingDirectory', 'sessionProjections']
@@ -95,14 +102,16 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     },
   })
 
+  const runtime = collectRuntimeInfo(ctx, resolved)
   let ledgerRoot: string | null | undefined
   let ledgerTurn: number | null | undefined
   let ledgerFiles: PrefillLedgerState['files'] | undefined
   let ledgerSelection: PrefillLedgerState['selection'] | undefined
+  let ledgerExchanges: PrefillLedgerState['exchanges'] | undefined
   let ledgerValue: PrefillLedgerView | undefined
   const ledger = await ctx.sessionProjections.register({
     key: PREFILL_LEDGER_PROJECTION_KEY,
-    stateVersion: 2,
+    stateVersion: 3,
     stateSchema: prefillLedgerStateSchema,
     init: initPrefillLedgerState,
     apply: applyPrefillLedgerEvent,
@@ -112,12 +121,13 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       view: (state) => {
         if (ledgerValue === undefined || ledgerRoot !== state.root
           || ledgerTurn !== state.lastScanTurn || ledgerFiles !== state.files
-          || ledgerSelection !== state.selection) {
+          || ledgerSelection !== state.selection || ledgerExchanges !== state.exchanges) {
           ledgerRoot = state.root
           ledgerTurn = state.lastScanTurn
           ledgerFiles = state.files
           ledgerSelection = state.selection
-          ledgerValue = prefillLedgerView(state)
+          ledgerExchanges = state.exchanges
+          ledgerValue = prefillLedgerView(state, runtime)
         }
         return ledgerValue
       },
@@ -258,4 +268,64 @@ function requestText(messages: readonly UserMessage[], agent: Agent): string {
  */
 function stepRoute(modelSelection: Readonly<ModelSelection>): { provider: string; model: string } {
   return { provider: modelSelection.provider, model: modelSelection.model }
+}
+
+/** Classify whether an inference endpoint targets a loopback/private local host or a remote host. */
+function classifyEndpoint(rawUrl: string | undefined): { endpoint: string | null; scope: PrefillEndpointScope } {
+  if (rawUrl === undefined || rawUrl.trim().length === 0) return { endpoint: null, scope: 'unknown' }
+  try {
+    const parsed = new URL(rawUrl.trim())
+    parsed.username = ''
+    parsed.password = ''
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '')
+    const isLocal = host === 'localhost'
+      || host === '127.0.0.1'
+      || host === '::1'
+      || host.endsWith('.local')
+      || host.startsWith('10.')
+      || host.startsWith('192.168.')
+      || /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+    return { endpoint: parsed.toString().replace(/\/$/, ''), scope: isLocal ? 'local' : 'remote' }
+  } catch {
+    return { endpoint: null, scope: 'unknown' }
+  }
+}
+
+/** Resolve the configured endpoint URL for the active provider from the process environment. */
+function activeEndpointEnv(provider: string | null): string | undefined {
+  if (provider === 'maya') return process.env['MAYA_BASE_URL']
+  if (provider === 'satarata') return process.env['SATARATA_BASE_URL']
+  return process.env['MAYA_BASE_URL'] ?? process.env['SATARATA_BASE_URL'] ?? process.env['DEEPSEEK_BASE_URL']
+}
+
+/** Collect host device, runtime, and privacy posture once at plugin startup. */
+function collectRuntimeInfo(ctx: Context, resolved: ResolvedPrefillConfig): PrefillRuntimeView {
+  const cpuList = cpus()
+  const cpuModel = cpuList[0]?.model.trim() || 'unknown'
+  const provider = process.env['DSH_PROVIDER']?.trim() || null
+  const model = process.env['DSH_MODEL']?.trim()
+    || (provider === 'maya' ? process.env['MAYA_MODEL']?.trim() : process.env['SATARATA_MODEL']?.trim())
+    || null
+  const { endpoint, scope } = classifyEndpoint(activeEndpointEnv(provider))
+  const envTelemetryOff = Boolean(process.env['DSH_TELEMETRY_DISABLED'])
+    || process.env['DSH_TELEMETRY_MODE'] === 'DISABLED'
+  const registry = ctx.get('registry')
+  const hasTelemetryPlugin = registry === undefined ? false : [...registry.values()].some(
+    state => state.name === '@deepseek-ai/dsh-session-telemetry-otel' || state.name === 'session-telemetry-otel',
+  )
+  return {
+    platform: `${platform()} / ${arch()}`,
+    cpuModel,
+    cpuCores: cpuList.length,
+    totalMemoryBytes: totalmem(),
+    nodeVersion: process.version,
+    harnessVersion: HARNESS_VERSION,
+    provider,
+    model,
+    endpoint,
+    endpointScope: scope,
+    telemetryDisabled: envTelemetryOff || !hasTelemetryPlugin,
+    respectGitignore: resolved.respectGitignore,
+    secretExclusionCount: resolved.excludedFileNames.size + resolved.excludedFilePatterns.length,
+  }
 }
