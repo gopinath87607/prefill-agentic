@@ -52,12 +52,15 @@ export interface Config {
   timeZone?: string
   /** Minimum milliseconds between durable injections in one session. Defaults to 600000 (10 minutes); 0 injects at every eligible step. */
   refreshIntervalMs?: number
+  /** When true, inject only on step 1 of a turn and never between mid-turn tool steps. Defaults to false. */
+  turnStartOnly?: boolean
 }
 
 /** Schemastery validation for {@link Config}. */
 export const Config: z<Config> = z.object({
   timeZone: z.string(),
   refreshIntervalMs: z.number(),
+  turnStartOnly: z.boolean(),
 })
 
 /**
@@ -117,6 +120,7 @@ function validateRefreshInterval(refreshIntervalMs: number): void {
 export async function apply(ctx: Context, config: Config): Promise<void> {
   const timeZone = config.timeZone
   const refreshIntervalMs = config.refreshIntervalMs ?? 600_000
+  const turnStartOnly = config.turnStartOnly ?? false
   validateRefreshInterval(refreshIntervalMs)
   let fallbackFormatter: Intl.DateTimeFormat
   try {
@@ -188,6 +192,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     ctx.fiber.assertActive()
     const decision = await next()
     if (decision.kind === 'reject' || signal.aborted) return decision
+    if (turnStartOnly && step !== 1) return decision
     const now = Date.now()
     const state = timeContextProjectionHandle.stateOf(agent.session)
     if (refreshIntervalMs > 0) {

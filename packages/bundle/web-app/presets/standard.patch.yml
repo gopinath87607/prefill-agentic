@@ -19,7 +19,8 @@
           - id: time-context
             name: '@deepseek-ai/dsh-time-context'
             config:
-              refreshIntervalMs: 60000
+              refreshIntervalMs: 600000
+              turnStartOnly: true
           - id: tool-bash
             name: '@deepseek-ai/dsh-tool-bash'
             disabled: !!js process.platform === 'win32'
