@@ -363,6 +363,8 @@ export type RowToast =
   | { kind: 'workspaceSessionsActive'; count: number }
   /** Archiving a Workspace's Sessions failed for any other reason. */
   | { kind: 'workspaceSessionsArchiveFailed' }
+  /** A Session and its session-scoped app data were permanently deleted. */
+  | { kind: 'sessionDeleted' }
   | { kind: 'readingFailed' }
   | { kind: 'sessionIdCopied' }
   | { kind: 'sessionIdCopyFailed' }
@@ -456,6 +458,34 @@ export interface SessionArchiveConfirmInjected {
   stopAndArchiveSession: (sessionId: SessionId) => Promise<void>
 }
 
+/** Delete action share (menu row and hover button). */
+export interface DeleteSessionInjected {
+  /** Open the permanent-delete confirmation dialog for one Session. */
+  requestSessionDelete: (sessionId: SessionId, displayTitle: string) => void
+}
+
+/** Pending confirmation request for permanent Session deletion. */
+export interface SessionDeleteConfirmRequest {
+  /** Session to delete permanently. */
+  sessionId: SessionId
+  /** The row's display title, named in the dialog. */
+  displayTitle: string
+  /** Reported active work when the Host refused an initial plain delete. */
+  activity: readonly SessionActivity[] | null
+}
+
+/** Permanent-delete dialog share. */
+export interface SessionDeleteConfirmInjected {
+  hooks: {
+    /** Pending permanent-delete request, or null when closed. */
+    deleteRequest: HostObservable<SessionDeleteConfirmRequest | null>
+  }
+  /** Close or cancel the pending delete dialog. */
+  settleSessionDelete: () => void
+  /** Permanently delete the Session; pass `stopActivity: true` after confirming active work. */
+  deleteSession: (sessionId: SessionId, options?: { readonly stopActivity?: boolean }) => Promise<void>
+}
+
 /** Fork action share. */
 export interface ForkSessionInjected {
   /** Fork a Session at its last completed turn; the child arrives through the Host list. */
@@ -527,6 +557,13 @@ export type SessionArchiveConfirmProps =
   & PropsLocale<'workspace'>
   & Omit<SessionArchiveConfirmInjected, 'hooks'>
   & PropsHooks<SessionArchiveConfirmInjected['hooks']>
+
+/** Props of the permanent-delete dialog entry in `shell.overlay`. */
+export type SessionDeleteConfirmProps =
+  PropsRuntime<'shell.overlay'>
+  & PropsLocale<'workspace'>
+  & Omit<SessionDeleteConfirmInjected, 'hooks'>
+  & PropsHooks<SessionDeleteConfirmInjected['hooks']>
 
 /** Props of the existing overlay's keyed notice dispatcher. */
 export type RowToastProps =

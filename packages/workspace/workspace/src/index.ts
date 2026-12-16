@@ -52,24 +52,29 @@ export class WorkspaceUnknownSessionError extends Error {
    * @param sessionId - The unknown session id.
    * @param verb - The registry operation that named the session.
    */
-  constructor(readonly sessionId: SessionId, verb: 'archive' | 'pin') {
+  constructor(readonly sessionId: SessionId, verb: 'archive' | 'pin' | 'delete') {
     super(`cannot ${verb} session '${sessionId}': live sessions and session persistence hold no such session`)
     this.name = 'WorkspaceUnknownSessionError'
   }
 }
 
 /**
- * An archiveSession request named a session that at least one
+ * An archiveSession or deleteSession request named a session that at least one
  * `workspace/session-activity` listener reported active. Nothing was written;
- * `activity` names what must stop before the session can be archived.
+ * `activity` names what must stop before the session can be acted on.
  */
 export class WorkspaceActiveSessionError extends Error {
   /**
    * @param sessionId - The active session id.
    * @param activity - The reported activity, in listener order.
+   * @param verb - The registry operation that named the session.
    */
-  constructor(readonly sessionId: SessionId, readonly activity: readonly SessionActivity[]) {
-    super(`cannot archive session '${sessionId}': the session is active (${activity.map(entry => entry.kind).join(', ')})`)
+  constructor(
+    readonly sessionId: SessionId,
+    readonly activity: readonly SessionActivity[],
+    verb: 'archive' | 'delete' = 'archive',
+  ) {
+    super(`cannot ${verb} session '${sessionId}': the session is active (${activity.map(entry => entry.kind).join(', ')})`)
     this.name = 'WorkspaceActiveSessionError'
   }
 }
@@ -137,6 +142,15 @@ export interface ArchiveSessionOptions {
   readonly stopActivity?: boolean
 }
 
+/** Caller choices for {@link WorkspaceRegistry.deleteSession}. */
+export interface DeleteSessionOptions {
+  /**
+   * Ask the composed providers to stop the session's running work instead of
+   * refusing deletion with {@link WorkspaceActiveSessionError}.
+   */
+  readonly stopActivity?: boolean
+}
+
 declare module '@deepseek-ai/cordis' {
   interface Context {
     workspaceRegistry: WorkspaceRegistry
@@ -188,6 +202,23 @@ declare module '@deepseek-ai/cordis' {
      * @mode parallel
      */
     'workspace/session-unarchiving'(request: SessionActivityRequest): Promise<void> | void
+    /**
+     * Prepare to permanently delete a Session before its log is removed.
+     * Listeners collect references that vanish with the log (such as attachment
+     * digests) and dispose live Agents/Sessions so write handles release cleanly.
+     * Listener failures are logged without blocking deletion.
+     * @param request - Session about to be permanently deleted.
+     * @mode parallel
+     */
+    'workspace/session-deleting'(request: SessionActivityRequest): Promise<void> | void
+    /**
+     * Clean up derived or session-scoped app data after a Session's durable log
+     * and workspace membership have been permanently removed. Listener failures
+     * are logged without undoing deletion.
+     * @param request - permanently deleted Session.
+     * @mode parallel
+     */
+    'workspace/session-deleted'(request: SessionActivityRequest): Promise<void> | void
   }
 }
 
@@ -611,6 +642,57 @@ export class WorkspaceRegistry extends Service {
   }
 
   /**
+   * Permanently delete one session and its persisted log while keeping every
+   * workspace/project record and project directory intact.
+   * @param sessionId - The session to delete permanently.
+   * @param options - Whether running work is stopped instead of refusing.
+   * @returns resolution once membership, logs, and best-effort cleanup settle.
+   */
+  deleteSession(sessionId: SessionId, options: DeleteSessionOptions = {}): Promise<void> {
+    return this.enqueueOperation(async () => {
+      if (!(await this.sessionKnown(sessionId))) {
+        throw new WorkspaceUnknownSessionError(sessionId, 'delete')
+      }
+      if (options.stopActivity !== true) {
+        const activity = await this.ctx.waterfall(
+          'workspace/session-activity', { sessionId }, () => Promise.resolve([]),
+        )
+        if (activity.length > 0) throw new WorkspaceActiveSessionError(sessionId, activity, 'delete')
+      } else {
+        await this.stopSessionActivity(sessionId)
+      }
+      await this.dispatchSessionLifecycle('workspace/session-deleting', sessionId)
+      for (const entity of this.entities.values()) {
+        await entity.detachSession(sessionId)
+      }
+      const state = this.requireState()
+      const archivedChanged = state.archivedSessionIds.includes(sessionId)
+      const pinnedChanged = state.pinnedSessionIds.includes(sessionId)
+      if (archivedChanged || pinnedChanged) {
+        await this.setState({
+          ...state,
+          archivedSessionIds: state.archivedSessionIds.filter(id => id !== sessionId),
+          pinnedSessionIds: state.pinnedSessionIds.filter(id => id !== sessionId),
+        })
+      }
+      this.headers.delete(sessionId)
+      this.sessionPaths.delete(sessionId)
+      this.missingSessionPaths.delete(sessionId)
+      this.invalidSessionPaths.delete(sessionId)
+      await this.ctx.sessionPersistence.delete(sessionId)
+      await this.dispatchSessionLifecycle('workspace/session-deleted', sessionId)
+      try {
+        await this.ctx.parallel('session/deleted', sessionId)
+      } catch (error: unknown) {
+        const failures = error instanceof AggregateError ? error.errors : [error]
+        for (const failure of failures) {
+          this.ctx.logger.warn(`workspace: session/deleted listener failed for session '${sessionId}': ${String(failure)}`)
+        }
+      }
+    })
+  }
+
+  /**
    * Whether a session is live, header-indexed, or present in a fresh
    * persistence listing. Only a definite miss returns false — a failing
    * `sessionPersistence.list()` propagates so storage faults never
@@ -634,14 +716,22 @@ export class WorkspaceRegistry extends Service {
 
   /** Request every provider's stop; a failing provider is logged, never a reason to keep the session visible. */
   private async stopSessionActivity(sessionId: SessionId): Promise<void> {
+    await this.dispatchSessionLifecycle('workspace/session-stop', sessionId)
+  }
+
+  /** Dispatch one parallel lifecycle notification, logging failures without aborting the caller. */
+  private async dispatchSessionLifecycle(
+    event: 'workspace/session-stop' | 'workspace/session-deleting' | 'workspace/session-deleted',
+    sessionId: SessionId,
+  ): Promise<void> {
     try {
-      await this.ctx.parallel('workspace/session-stop', { sessionId })
+      await this.ctx.parallel(event, { sessionId })
     } catch (error: unknown) {
       // ctx.parallel settles every listener and rejects with one AggregateError.
       /* v8 ignore next -- the plain arm guards a rethrowing dispatcher. */
       const failures = error instanceof AggregateError ? error.errors : [error]
       for (const failure of failures) {
-        this.ctx.logger.warn(`workspace: stopping session '${sessionId}' for archive failed: ${String(failure)}`)
+        this.ctx.logger.warn(`workspace: ${event} listener failed for session '${sessionId}': ${String(failure)}`)
       }
     }
   }

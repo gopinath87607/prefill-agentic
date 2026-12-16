@@ -231,6 +231,15 @@ export abstract class SessionPersistence extends Service {
    * @returns one snapshot per stored session.
    */
   abstract list(options?: SessionPersistenceListOptions): Promise<readonly SessionPersistenceSnapshot[]>
+
+  /**
+   * Permanently delete one stored session and its backend-owned log artifacts
+   * without touching sibling sessions or project directories. Idempotent:
+   * deleting an absent session resolves to `false`.
+   * @param id - the stored session to delete.
+   * @returns `true` when stored or pending session state was removed, `false` when absent.
+   */
+  abstract delete(id: SessionId): Promise<boolean>
 }
 
 export default SessionPersistence

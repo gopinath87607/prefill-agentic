@@ -56,6 +56,7 @@ class FactoryOwnership {
   private readonly teardown = new AbortController()
   private readonly inactive = Promise.withResolvers<void>()
   private readonly liveAgents = new Set<() => Promise<void>>()
+  private readonly liveById = new Map<SessionId, () => Promise<void>>()
   private startupTasks = new Set<Promise<void>>()
 
   constructor(private readonly fiber: Context['fiber']) {}
@@ -70,9 +71,21 @@ class FactoryOwnership {
   }
 
   /** Track one live agent's shared teardown until it has run. */
-  track(dispose: () => Promise<void>): () => void {
+  track(id: SessionId, dispose: () => Promise<void>): () => void {
     this.liveAgents.add(dispose)
-    return () => { this.liveAgents.delete(dispose) }
+    this.liveById.set(id, dispose)
+    return () => {
+      this.liveAgents.delete(dispose)
+      if (this.liveById.get(id) === dispose) this.liveById.delete(id)
+    }
+  }
+
+  /** Tear down one live agent by session id if tracked. */
+  async disposeById(id: SessionId): Promise<boolean> {
+    const dispose = this.liveById.get(id)
+    if (dispose === undefined) return false
+    await dispose()
+    return true
   }
 
   /** Join config startup work that begins before an agent exists. */
@@ -363,6 +376,10 @@ export class AgentLoop extends Service implements AgentFactory {
     }
   }
 
+  disposeAgent(id: SessionId): Promise<boolean> {
+    return this.ownership.disposeById(id)
+  }
+
   private applyConfiguredRoute(agent: Agent, options: AgentOptions): void {
     const { provider, model, reasoningEffort } = options
     if (!provider || !model) return
@@ -546,7 +563,7 @@ export class AgentLoop extends Service implements AgentFactory {
         await Promise.all([unfollowOwner(), unfollowScope?.()])
       }
     }
-    const untrack = this.ownership.track(dispose)
+    const untrack = this.ownership.track(id, dispose)
     try {
       assertAgentOptions(agentOptions)
       ownerCtx.fiber.assertActive()

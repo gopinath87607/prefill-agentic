@@ -60,6 +60,15 @@ declare module '@deepseek-ai/cordis' {
      */
     'session/disposed'(this: Scoped<Session>, session: Session): void
     /**
+     * Broadcast after a session's workspace membership and durable log have been
+     * permanently deleted so session-scoped caches, search indexes, spill files,
+     * and scheduled tasks drop their state for `sessionId`. Listener failures
+     * are logged without undoing deletion.
+     * @param sessionId - permanently deleted session identity.
+     * @mode parallel
+     */
+    'session/deleted'(sessionId: SessionId): Promise<void> | void
+    /**
      * Post-commit, fire-and-forget append feed. The listener snapshot resolves
      * before the log push, but callbacks run after it; observer failures are
      * logged and contained without making the committed append fail.

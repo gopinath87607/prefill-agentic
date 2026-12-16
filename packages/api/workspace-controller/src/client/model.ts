@@ -12,6 +12,8 @@ import type {
   WorkspaceBaseline,
   WorkspaceCreateRequest,
   WorkspaceCreateValue,
+  WorkspaceDeleteSessionRequest,
+  WorkspaceDeleteSessionValue,
   WorkspaceDeleteValue,
   WorkspaceInsertSessionBeforeRequest,
   WorkspaceOrderValue,
@@ -276,6 +278,41 @@ export class ClientWorkspaceModel implements WorkspaceFollowSink {
     const result = await this.remote.unpinSession({ sessionId })
     if (result.ok && requestSeq === this.pinRequestSeq) {
       this.installPinned(result.value.pinnedSessionIds)
+    }
+    return result
+  }
+
+  /**
+   * Permanently delete one Session and remove it from every local Workspace row,
+   * archive set, and pin set without removing any Workspace.
+   * @param sessionId - Session to delete permanently.
+   * @param options - Whether running work is stopped instead of refusing.
+   * @returns generated Remote result.
+   */
+  async deleteSession(
+    sessionId: WorkspaceDeleteSessionRequest['sessionId'],
+    options: Pick<WorkspaceDeleteSessionRequest, 'stopActivity'> = {},
+  ): Promise<RemoteResult<WorkspaceDeleteSessionValue>> {
+    const result = await this.remote.deleteSession({
+      sessionId,
+      ...(options.stopActivity === true ? { stopActivity: true } : {}),
+    })
+    if (result.ok) {
+      const changed = this.items.some(item => item.sessionIds.includes(sessionId))
+      if (changed) {
+        this.items = this.items.map(item =>
+          item.sessionIds.includes(sessionId)
+            ? { ...item, sessionIds: item.sessionIds.filter(id => id !== sessionId) }
+            : item,
+        )
+      }
+      if (this.archivedSessionIds.includes(sessionId)) {
+        this.installArchived(this.archivedSessionIds.filter(id => id !== sessionId))
+      }
+      if (this.pinnedSessionIds.includes(sessionId)) {
+        this.installPinned(this.pinnedSessionIds.filter(id => id !== sessionId))
+      }
+      if (changed) this.invalidate()
     }
     return result
   }

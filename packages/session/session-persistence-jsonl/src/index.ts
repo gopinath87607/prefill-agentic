@@ -15,7 +15,7 @@ import {
 } from '@deepseek-ai/dsh-session-format-catalog'
 import { readdirSync, type Dirent } from 'node:fs'
 import { open, mkdir, readdir, realpath, link, rm, stat, truncate } from 'node:fs/promises'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, join, resolve, sep } from 'node:path'
 import { performance } from 'node:perf_hooks'
 import { scheduler } from 'node:timers/promises'
 import { createHash, randomBytes } from 'node:crypto'
@@ -664,6 +664,48 @@ export class JsonlSessionPersistence extends SessionPersistence {
     }
     signal?.throwIfAborted()
     return snapshots
+  }
+
+  /**
+   * Permanently delete one session's directory (logs and lock files) while
+   * keeping its parent project directory and all sibling sessions untouched.
+   * @param id - the stored session to delete.
+   * @returns `true` when an in-memory entry or on-disk session directory was removed.
+   */
+  async delete(id: SessionId): Promise<boolean> {
+    await this.ensureRootEncoding()
+    const preparation = this.migrationPreparations.get(id)
+    if (preparation !== undefined) {
+      this.migrationPreparations.delete(id)
+      preparation.controller.abort(new Error(`session "${id}" deleted`))
+      try {
+        await preparation.promise
+      } catch (_error: unknown) {
+        // Cancelled preparation is expected when deleting the session.
+      }
+    }
+    this.coldLogMemo.delete(id)
+    const hadInMemory = await this.tracker.closeAndDrop(id)
+    let removedDir = false
+    const segment = encodeSegment(id)
+    for (const project of await this.listProjectDirs()) {
+      const dir = join(project, segment)
+      let exists = false
+      try {
+        await stat(dir)
+        exists = true
+      } catch (error: unknown) {
+        if (!isENOENT(error)) throw error
+      }
+      if (!exists) continue
+      const prefix = `${dir}${sep}`
+      for (const path of [...this.listedHeaders.keys()]) {
+        if (path.startsWith(prefix)) this.listedHeaders.delete(path)
+      }
+      await rm(dir, { recursive: true, force: true })
+      removedDir = true
+    }
+    return hadInMemory || removedDir
   }
 
   // --- handle-facing storage internals (package-private via the handle class below) ---

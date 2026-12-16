@@ -61,7 +61,12 @@ async function harness(options: HarnessOptions = {}) {
     listed.map(header => ({ header, revision: brandString<SessionPersistenceRevision>(`rev-${header.id}`) })))
   const open = vi.fn(() => { throw new Error('event bodies must not be opened') })
   const stat = vi.fn(() => { throw new Error('per-session stat must not be needed') })
-  ctx.provide('sessionPersistence', { list, open, stat } as never)
+  const remove = vi.fn(async (id: SessionId): Promise<boolean> => {
+    const before = listed.length
+    listed = listed.filter(item => item.id !== id)
+    return listed.length !== before
+  })
+  ctx.provide('sessionPersistence', { list, open, stat, delete: remove } as never)
 
   if (options.sessionStore === true) {
     await ctx.plugin(SessionStore)
@@ -1720,6 +1725,60 @@ describe('archive follow-up lifecycle', () => {
       await result.registry.archiveSession(brandString<SessionId>('cleanup-error'))
       expect(storedState(result.pool).archivedSessionIds).toEqual(['cleanup-error'])
       expect(warning).toHaveBeenCalled()
+    } finally { await result.ctx.fiber.dispose() }
+  })
+
+  it('permanently deletes a session while keeping its workspace record intact even when empty', async () => {
+    const projectDir = await mkdtemp(join(tmpdir(), 'dsh-ws-del-'))
+    onTestFinished(() => rm(projectDir, { recursive: true, force: true }))
+    const result = await harness({ sessions: [header('solo', projectDir)] })
+    try {
+      const workspaceId = result.registry.list()[0]!.id
+      const order: string[] = []
+      const deleteSpy = vi.spyOn(result.ctx.sessionPersistence, 'delete').mockImplementation(async (id) => {
+        order.push(`persist-delete:${id}`)
+        return true
+      })
+      result.ctx.on('workspace/session-deleting', ({ sessionId }) => { order.push(`deleting:${sessionId}`) })
+      result.ctx.on('workspace/session-deleted', ({ sessionId }) => { order.push(`deleted:${sessionId}`) })
+      result.ctx.on('session/deleted', (sessionId) => { order.push(`session-deleted:${sessionId}`) })
+
+      await result.registry.archiveSession(brandString<SessionId>('solo'))
+      await result.registry.deleteSession(brandString<SessionId>('solo'))
+
+      expect(deleteSpy).toHaveBeenCalledWith('solo')
+      expect(order).toEqual([
+        'deleting:solo',
+        'persist-delete:solo',
+        'deleted:solo',
+        'session-deleted:solo',
+      ])
+      expect(result.registry.archivedSessionIds).toEqual([])
+      expect(result.registry.pinnedSessionIds).toEqual([])
+      // The workspace/project record stays intact even with zero remaining sessions.
+      const workspace = result.registry.get(workspaceId)
+      expect(workspace).toBeDefined()
+      expect(workspace?.sessionIds).toEqual([])
+    } finally { await result.ctx.fiber.dispose() }
+  })
+
+  it('refuses deleting an active session until stopActivity is passed', async () => {
+    const result = await harness({ sessions: [header('active-del')] })
+    try {
+      const stopped: string[] = []
+      result.ctx.on('workspace/session-activity', async ({ sessionId }, next) => (
+        sessionId === 'active-del' ? [{ kind: 'turn' }, ...(await next())] : next()
+      ))
+      result.ctx.on('workspace/session-stop', ({ sessionId }) => { stopped.push(String(sessionId)) })
+      const deleteSpy = vi.spyOn(result.ctx.sessionPersistence, 'delete').mockResolvedValue(true)
+
+      await expect(result.registry.deleteSession(brandString<SessionId>('active-del')))
+        .rejects.toThrow(/cannot delete session 'active-del'/)
+      expect(deleteSpy).not.toHaveBeenCalled()
+
+      await result.registry.deleteSession(brandString<SessionId>('active-del'), { stopActivity: true })
+      expect(stopped).toEqual(['active-del'])
+      expect(deleteSpy).toHaveBeenCalledWith('active-del')
     } finally { await result.ctx.fiber.dispose() }
   })
 })

@@ -44,8 +44,12 @@ const SAVINGS: PrefillSavingsView = {
   selectorTokens: 250,
   selectorCalls: 2,
   savedTokens: 1_750,
+  netTokens: 1_750,
   savedMs: 1_750,
   tokensPerSecond: 1_000,
+  lastStepMs: 2_300,
+  totalModelMs: 9_100,
+  measuredTokensPerSecond: 420.5,
 }
 
 const SELECTION: PrefillSelectionView = {
@@ -81,6 +85,7 @@ const LEDGER: PrefillLedgerView = {
   exchanges: [
     {
       seq: 1,
+      timestamp: Date.UTC(2026, 0, 1, 10, 0, 0),
       kind: 'prefill-send',
       turn: 2,
       provider: 'maya',
@@ -92,9 +97,11 @@ const LEDGER: PrefillLedgerView = {
       chars: 4096,
       inputTokens: null,
       outputTokens: null,
+      durationMs: null,
     },
     {
       seq: 2,
+      timestamp: Date.UTC(2026, 0, 1, 10, 0, 4),
       kind: 'model-output',
       turn: 2,
       provider: 'maya',
@@ -106,6 +113,7 @@ const LEDGER: PrefillLedgerView = {
       chars: 81,
       inputTokens: 4100,
       outputTokens: 20,
+      durationMs: 3_400,
     },
   ],
   runtime: {
@@ -169,13 +177,17 @@ describe('prefill dashboard', () => {
     expect(selection.getByText('300')).toBeTruthy()
     expect(selection.getByText('The model chooses from a bounded candidate list; the deterministic fallback orders the same candidates shallow-first.')).toBeTruthy()
 
-    // Savings: visible, injected, reused, selection, saved, and time.
+    // Savings: visible, injected, reused, selection, saved, net balance, and timing.
     expect(prefill.getByText('1200')).toBeTruthy()
     expect(prefill.getByText('1000')).toBeTruthy()
     expect(prefill.getByText('3000')).toBeTruthy()
     expect(prefill.getByText('250')).toBeTruthy()
     expect(prefill.getByText('1750')).toBeTruthy()
+    expect(prefill.getByText('+1750')).toBeTruthy()
     expect(prefill.getByText('1.8s')).toBeTruthy()
+    expect(prefill.getByText('2.3s')).toBeTruthy()
+    expect(prefill.getByText('9.1s')).toBeTruthy()
+    expect(prefill.getByText('420.5 tok/s')).toBeTruthy()
     expect(prefill.getByText('Saved time assumes 1000 uncached prompt tokens per second.')).toBeTruthy()
     expect(prefill.getByText('Saved tokens subtract the tokens the selection calls added.')).toBeTruthy()
 
@@ -195,17 +207,30 @@ describe('prefill dashboard', () => {
   it('explains why the first request reports no savings', () => {
     renderDashboard({
       prefillContext: {
-        ...SAVINGS, visibleTokens: 0, injectedTokens: 0, reusedTokens: 0, selectorTokens: 0, selectorCalls: 0, savedTokens: 0, savedMs: 0,
+        ...SAVINGS,
+        visibleTokens: 0,
+        injectedTokens: 0,
+        reusedTokens: 0,
+        selectorTokens: 0,
+        selectorCalls: 0,
+        savedTokens: 0,
+        netTokens: -120,
+        savedMs: 0,
+        lastStepMs: null,
+        totalModelMs: 0,
+        measuredTokensPerSecond: null,
       },
     })
 
     expect(screen.getByText('The first request only adds tokens; reuse is credited once the next request reads the cached prefix.')).toBeTruthy()
+    expect(screen.getByText('Negative net balance means cache reuse has not yet broken even with prefill and selection cost.')).toBeTruthy()
+    expect(screen.getByText('-120')).toBeTruthy()
     expect(screen.queryByText('Saved tokens subtract the tokens the selection calls added.')).toBeNull()
     expect(screen.getByText('No prefill snapshot has been recorded yet.')).toBeTruthy()
     expect(screen.getByText('No token usage has been reported yet.')).toBeTruthy()
     expect(screen.getByText('No context usage has been reported yet.')).toBeTruthy()
-    expect(screen.getByText('0s')).toBeTruthy()
-    expect(screen.getAllByText('None')).toHaveLength(1)
+    expect(screen.getAllByText('0s')).toHaveLength(2)
+    expect(screen.getAllByText('None')).toHaveLength(3)
   })
 
   it('explains a deterministic fallback without a route or diagnostic', () => {

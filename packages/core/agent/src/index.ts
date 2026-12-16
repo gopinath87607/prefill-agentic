@@ -248,6 +248,13 @@ export interface AgentFactory {
    * @returns the owned handle after setup and both creation announcements complete.
    */
   createFromData(ownerCtx: Context, data: SessionData, options: CreateAgentFromDataOptions): Promise<AgentHandle>
+  /**
+   * Tear down one live agent by session id, stopping its loop, closing its
+   * persistence handle, and detaching its session from the store.
+   * @param id - session id owning the live agent.
+   * @returns `true` when a tracked live agent was disposed, `false` when absent.
+   */
+  disposeAgent?(id: SessionId): Promise<boolean>
 }
 
 /** Thrown when create/resume is called before an agent factory is registered. */
@@ -501,6 +508,21 @@ export class AgentRegistry extends Service {
     const receiver = getTraceable(ownerCtx, factory.target)
     // oxlint-disable-next-line typescript/unbound-method -- Reflect.apply intentionally supplies the caller-traced receiver
     return Reflect.apply(factory.target.createFromData, receiver, [ownerCtx, data, options])
+  }
+
+  /**
+   * Dispose one live agent by session id through the registered factory.
+   * @param id - session id owning the live agent.
+   * @returns `true` when a live agent was disposed, `false` when none was tracked.
+   */
+  async disposeAgent(id: SessionId): Promise<boolean> {
+    if (this.factory === undefined) return false
+    const ownerCtx = this.ctx
+    const target = this.factory.target
+    if (target.disposeAgent === undefined) return false
+    const receiver = getTraceable(ownerCtx, target)
+    // oxlint-disable-next-line typescript/unbound-method -- Reflect.apply intentionally supplies the caller-traced receiver
+    return Reflect.apply(target.disposeAgent, receiver, [id])
   }
 
   /**

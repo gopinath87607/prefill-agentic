@@ -4194,6 +4194,7 @@ function createFixtureWorld(options: FixtureOptions): FixtureWorld {
         case 'workspace/create': return workspaceApi.create(request as WorkspaceCreateRequest)
         case 'workspace/rename': return workspaceApi.rename(request as WorkspaceRenameRequest)
         case 'workspace/delete': return workspaceApi.delete(request as WorkspaceDeleteRequest)
+        case 'workspace/deleteSession': return Promise.resolve({ ok: true, value: { deleted: true } })
         case 'workspace/insertBefore': return workspaceApi.insertBefore(request as WorkspaceInsertBeforeRequest)
         case 'workspace/insertSessionBefore': return workspaceApi.insertSessionBefore(
           request as WorkspaceInsertSessionBeforeRequest,

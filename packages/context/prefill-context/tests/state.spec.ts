@@ -282,6 +282,14 @@ describe('prefill ledger fold', () => {
   })
 })
 
+const EMPTY_TIMING = {
+  stepStartedAt: null,
+  lastStepMs: null,
+  totalModelMs: 0,
+  coldTokens: 0,
+  coldDurationMs: 0,
+}
+
 describe('prefill accounting fold', () => {
   it('records the baseline estimate as both visible and injected', () => {
     const subject = session()
@@ -295,6 +303,7 @@ describe('prefill accounting fold', () => {
       accounting: {
         visibleTokens: 3, injectedTokens: 3, reusedTokens: 0, prefixTokens: 0,
         selectorTokens: 0, selectorCalls: 0,
+        ...EMPTY_TIMING,
       },
     })
   })
@@ -313,6 +322,7 @@ describe('prefill accounting fold', () => {
     expect(cold.accounting).toEqual({
       visibleTokens: 2, injectedTokens: 2, reusedTokens: 0, prefixTokens: 2,
       selectorTokens: 0, selectorCalls: 0,
+      ...EMPTY_TIMING,
     })
 
     const update = appendPrefill(subject, 'y'.repeat(8), { scannedTurn: 2, root: ROOT, changes: [] })
@@ -320,6 +330,7 @@ describe('prefill accounting fold', () => {
     expect(withUpdate.accounting).toEqual({
       visibleTokens: 4, injectedTokens: 4, reusedTokens: 0, prefixTokens: 2,
       selectorTokens: 0, selectorCalls: 0,
+      ...EMPTY_TIMING,
     })
 
     // The cached prefix held two prefill tokens, so at most two are credited.
@@ -331,6 +342,7 @@ describe('prefill accounting fold', () => {
     expect(warm.accounting).toEqual({
       visibleTokens: 4, injectedTokens: 4, reusedTokens: 2, prefixTokens: 4,
       selectorTokens: 0, selectorCalls: 0,
+      ...EMPTY_TIMING,
     })
 
     const hotter = applyPrefillAccountingEvent(warm, settle(subject, {
@@ -341,6 +353,7 @@ describe('prefill accounting fold', () => {
     expect(hotter.accounting).toEqual({
       visibleTokens: 4, injectedTokens: 4, reusedTokens: 6, prefixTokens: 4,
       selectorTokens: 0, selectorCalls: 0,
+      ...EMPTY_TIMING,
     })
   })
 
@@ -354,6 +367,7 @@ describe('prefill accounting fold', () => {
     expect(settled.accounting).toEqual({
       visibleTokens: 2, injectedTokens: 2, reusedTokens: 0, prefixTokens: 2,
       selectorTokens: 0, selectorCalls: 0,
+      ...EMPTY_TIMING,
     })
     expect(applyPrefillAccountingEvent(settled, settle(subject), 4)).toBe(settled)
 
@@ -363,6 +377,44 @@ describe('prefill accounting fold', () => {
       cacheReadTokens: 5,
     }), 4)
     expect(withoutBaseline).toEqual(initPrefillAccountingState())
+  })
+
+  it('reads usage from embedded stream chunks and assistant attempts with step timing', () => {
+    const subject = session()
+    const { accounting, ledger } = baselined(subject, 'x'.repeat(8))
+    const stepStart = subject.append('step/start', { turn: 1, step: 1 })
+    const attempt = subject.append('assistant/attempt', {
+      turn: 1,
+      step: 1,
+      stream: [{ type: 'chunk', time: stepStart.time + 1_000, chunk: { type: 'usage', usage: { inputTokens: 1_000, outputTokens: 0 } } }],
+    })
+    const settled = subject.append('assistant/message', {
+      turn: 1,
+      step: 1,
+      message: createAssistantMessage({
+        content: [{ type: 'text', text: 'ok' }],
+        source: { provider: 'mock', model: 'mock' },
+      }),
+      stream: [{ type: 'chunk', time: attempt.time + 500, chunk: { type: 'usage', usage: { inputTokens: 100, outputTokens: 20, cacheReadTokens: 8 } } }],
+    }, { surfaceOp: 'append' })
+
+    const withStart = applyPrefillAccountingEvent(accounting, stepStart, 4)
+    const withAttempt = applyPrefillAccountingEvent(withStart, attempt, 4)
+    const withSettled = applyPrefillAccountingEvent(withAttempt, settled, 4)
+    expect(withSettled.accounting.stepStartedAt).toBeNull()
+    expect(withSettled.accounting.lastStepMs).toBe(Math.max(0, Math.round(settled.time - attempt.time)))
+    expect(withSettled.accounting.totalModelMs).toBe(
+      Math.max(0, Math.round(attempt.time - stepStart.time)) + Math.max(0, Math.round(settled.time - attempt.time)),
+    )
+    expect(withSettled.accounting.prefixTokens).toBe(2)
+
+    const ledgerWithStart = applyPrefillLedgerEvent(ledger, stepStart)
+    const ledgerSettled = applyPrefillLedgerEvent(ledgerWithStart, settled)
+    const lastExchange = ledgerSettled.exchanges.at(-1)!
+    expect(lastExchange.timestamp).toBe(settled.time)
+    expect(lastExchange.inputTokens).toBe(108)
+    expect(lastExchange.outputTokens).toBe(20)
+    expect(lastExchange.durationMs).toBe(Math.max(0, Math.round(settled.time - stepStart.time)))
   })
 
   it('accumulates dispatched selection usage without touching prefill tokens', () => {
@@ -382,6 +434,7 @@ describe('prefill accounting fold', () => {
     expect(next.accounting).toEqual({
       visibleTokens: 2, injectedTokens: 2, reusedTokens: 0, prefixTokens: 0,
       selectorTokens: 35, selectorCalls: 1,
+      ...EMPTY_TIMING,
     })
     expect(applyPrefillAccountingEvent(accounting, subject.append('prefill/selection', {
       turn: 1,
@@ -430,6 +483,7 @@ describe('prefill accounting fold', () => {
     expect(next.accounting).toEqual({
       visibleTokens: 3, injectedTokens: 3, reusedTokens: 0, prefixTokens: 0,
       selectorTokens: 0, selectorCalls: 0,
+      ...EMPTY_TIMING,
     })
     expect(next.messageSeqs).toEqual([accounting.messageSeqs[0]!, update.seq])
   })
@@ -444,6 +498,7 @@ describe('prefill accounting fold', () => {
     expect(next.accounting).toEqual({
       visibleTokens: 4, injectedTokens: 6, reusedTokens: 0, prefixTokens: 0,
       selectorTokens: 0, selectorCalls: 0,
+      ...EMPTY_TIMING,
     })
     expect(next.messageSeqs).toEqual([rebaseline.seq])
   })
@@ -466,6 +521,7 @@ describe('prefill accounting fold', () => {
     expect(next.accounting).toEqual({
       visibleTokens: 0, injectedTokens: 2, reusedTokens: 2, prefixTokens: 0,
       selectorTokens: 0, selectorCalls: 0,
+      ...EMPTY_TIMING,
     })
   })
 
@@ -494,6 +550,7 @@ describe('prefill accounting fold', () => {
     expect(next.accounting).toEqual({
       visibleTokens: 0, injectedTokens: 2, reusedTokens: 2, prefixTokens: 0,
       selectorTokens: 0, selectorCalls: 0,
+      ...EMPTY_TIMING,
     })
   })
 
@@ -539,6 +596,7 @@ describe('savings and ledger views', () => {
       {
         visibleTokens: 3, injectedTokens: 100, reusedTokens: 250, prefixTokens: 0,
         selectorTokens: 0, selectorCalls: 0,
+        ...EMPTY_TIMING, coldTokens: 500, coldDurationMs: 2_000, lastStepMs: 2_000, totalModelMs: 2_500,
       },
       1_500,
     )).toEqual({
@@ -548,16 +606,21 @@ describe('savings and ledger views', () => {
       selectorTokens: 0,
       selectorCalls: 0,
       savedTokens: 150,
+      netTokens: 150,
       savedMs: 100,
       tokensPerSecond: 1_500,
+      lastStepMs: 2_000,
+      totalModelMs: 2_500,
+      measuredTokensPerSecond: 250,
     })
   })
 
-  it('never reports negative savings and rounds the saved time', () => {
+  it('clamps savedTokens at zero while keeping signed netTokens and rounds the saved time', () => {
     expect(prefillSavingsView(
       {
         visibleTokens: 3, injectedTokens: 250, reusedTokens: 100, prefixTokens: 0,
         selectorTokens: 0, selectorCalls: 0,
+        ...EMPTY_TIMING,
       },
       1_000,
     )).toEqual({
@@ -567,22 +630,28 @@ describe('savings and ledger views', () => {
       selectorTokens: 0,
       selectorCalls: 0,
       savedTokens: 0,
+      netTokens: -150,
       savedMs: 0,
       tokensPerSecond: 1_000,
+      lastStepMs: null,
+      totalModelMs: 0,
+      measuredTokensPerSecond: null,
     })
     expect(prefillSavingsView(
       {
         visibleTokens: 1, injectedTokens: 100, reusedTokens: 101, prefixTokens: 0,
         selectorTokens: 0, selectorCalls: 0,
+        ...EMPTY_TIMING,
       },
       3,
     ).savedMs).toBe(333)
   })
 
-  it('compares accounting by its client-visible counts', () => {
+  it('compares accounting by its client-visible counts and timings', () => {
     const accounting: PrefillAccounting = {
       visibleTokens: 1, injectedTokens: 2, reusedTokens: 3, prefixTokens: 4,
       selectorTokens: 5, selectorCalls: 1,
+      ...EMPTY_TIMING,
     }
     expect(sameAccounting(accounting, { ...accounting })).toBe(true)
     // The prefix arms the next settlement; it never renders, so it is excluded.
@@ -592,12 +661,17 @@ describe('savings and ledger views', () => {
     expect(sameAccounting(accounting, { ...accounting, reusedTokens: 4 })).toBe(false)
     expect(sameAccounting(accounting, { ...accounting, selectorTokens: 6 })).toBe(false)
     expect(sameAccounting(accounting, { ...accounting, selectorCalls: 2 })).toBe(false)
+    expect(sameAccounting(accounting, { ...accounting, lastStepMs: 10 })).toBe(false)
+    expect(sameAccounting(accounting, { ...accounting, totalModelMs: 10 })).toBe(false)
+    expect(sameAccounting(accounting, { ...accounting, coldTokens: 10 })).toBe(false)
+    expect(sameAccounting(accounting, { ...accounting, coldDurationMs: 10 })).toBe(false)
   })
 
   it('subtracts the selection cost from the saved tokens', () => {
     expect(prefillSavingsView({
       visibleTokens: 3, injectedTokens: 100, reusedTokens: 250, prefixTokens: 0,
       selectorTokens: 40, selectorCalls: 1,
+      ...EMPTY_TIMING,
     }, 1_000)).toEqual({
       visibleTokens: 3,
       injectedTokens: 100,
@@ -605,14 +679,18 @@ describe('savings and ledger views', () => {
       selectorTokens: 40,
       selectorCalls: 1,
       savedTokens: 110,
+      netTokens: 110,
       savedMs: 110,
       tokensPerSecond: 1_000,
+      lastStepMs: null,
+      totalModelMs: 0,
+      measuredTokensPerSecond: null,
     })
   })
 
   it('serves the renderable fields of the visible snapshot', () => {
     const subject = session()
-    const { ledger } = baselined(subject, 'x'.repeat(8), [entry('nested/a.ts', 'v1', 'a', 12)])
+    const { baseline, ledger } = baselined(subject, 'x'.repeat(8), [entry('nested/a.ts', 'v1', 'a', 12)])
 
     expect(prefillLedgerView(ledger)).toEqual({
       root: ROOT,
@@ -621,6 +699,7 @@ describe('savings and ledger views', () => {
       selection: null,
       exchanges: [{
         seq: 0,
+        timestamp: baseline.time,
         kind: 'prefill-send',
         turn: 1,
         provider: null,
@@ -632,6 +711,7 @@ describe('savings and ledger views', () => {
         chars: 8,
         inputTokens: null,
         outputTokens: null,
+        durationMs: null,
       }],
       runtime: null,
     })
@@ -667,6 +747,7 @@ describe('projection schemas', () => {
       {
         visibleTokens: 1, injectedTokens: 100, reusedTokens: 250, prefixTokens: 0,
         selectorTokens: 5, selectorCalls: 1,
+        ...EMPTY_TIMING,
       },
       1_000,
     )

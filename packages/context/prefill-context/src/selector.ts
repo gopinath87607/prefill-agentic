@@ -376,10 +376,10 @@ export function messageText(blocks: readonly ContentBlock[]): string {
 /**
  * Parse and validate one selection answer against the manifest and output cap.
  *
- * A fenced or prose-wrapped JSON object is accepted by taking its first
- * brace-delimited span. Entries naming unknown paths, repeating a path, or
- * lacking a usable path are dropped and counted. An answer that named entries
- * but left none usable is invalid.
+ * Accepts fenced JSON blocks or balanced brace-delimited objects embedded in
+ * prose (ignoring stray braces elsewhere in the text). Entries naming unknown
+ * paths, repeating a path, or lacking a usable path are dropped and counted.
+ * An answer that named entries but left none usable is invalid.
  * @param text - joined text blocks from the model response.
  * @param allowed - candidate paths the model was shown.
  * @param maxFiles - largest number of paths the answer may contribute.
@@ -390,19 +390,8 @@ export function parseSelectionOutput(
   allowed: ReadonlySet<string>,
   maxFiles: number,
 ): ParsedSelection | undefined {
-  const start = text.indexOf('{')
-  const end = text.lastIndexOf('}')
-  if (start < 0 || end <= start) return undefined
-  let value: unknown
-  try {
-    value = JSON.parse(text.slice(start, end + 1))
-  } catch {
-    return undefined
-  }
-  /* v8 ignore next -- a brace-delimited slice that parses is always a plain object */
-  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
-  const files = (value as { files?: unknown }).files
-  if (!Array.isArray(files)) return undefined
+  const files = extractFilesArray(text)
+  if (files === undefined) return undefined
   const seen = new Set<string>()
   const selected: PrefillSelectionFile[] = []
   let dropped = 0
@@ -426,6 +415,60 @@ export function parseSelectionOutput(
     selected.push({ path, reason: reason.length === 0 ? 'selected' : reason.slice(0, MAX_REASON_CHARS) })
   }
   return files.length > 0 && selected.length === 0 ? undefined : { files: selected, dropped }
+}
+
+/** Find the first JSON object with a `files` array from fenced blocks or balanced brace spans. */
+function extractFilesArray(text: string): unknown[] | undefined {
+  const fencedPattern = /```(?:json)?\s*([\s\S]*?)```/gi
+  for (const match of text.matchAll(fencedPattern)) {
+    const inner = match[1]?.trim()
+    if (inner === undefined || inner.length === 0) continue
+    const files = parseFilesField(inner)
+    if (files !== undefined) return files
+  }
+  for (let start = text.indexOf('{'); start >= 0; start = text.indexOf('{', start + 1)) {
+    const end = findBalancedBraceEnd(text, start)
+    if (end === undefined) continue
+    const files = parseFilesField(text.slice(start, end + 1))
+    if (files !== undefined) return files
+  }
+  return undefined
+}
+
+/** Parse one candidate JSON snippet and return its `files` array if present. */
+function parseFilesField(candidate: string): unknown[] | undefined {
+  let value: unknown
+  try {
+    value = JSON.parse(candidate)
+  } catch {
+    return undefined
+  }
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const files = (value as { files?: unknown }).files
+  return Array.isArray(files) ? files : undefined
+}
+
+/** Return the closing brace index matching `text[start] === '{'`, respecting JSON strings. */
+function findBalancedBraceEnd(text: string, start: number): number | undefined {
+  let depth = 0
+  let inString = false
+  let escaped = false
+  for (let index = start; index < text.length; index += 1) {
+    const ch = text[index]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') inString = true
+    else if (ch === '{') depth += 1
+    else if (ch === '}') {
+      depth -= 1
+      if (depth === 0) return index
+    }
+  }
+  return undefined
 }
 
 /** Bounded one-line diagnostic. */

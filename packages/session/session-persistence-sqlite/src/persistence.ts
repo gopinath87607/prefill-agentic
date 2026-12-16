@@ -246,6 +246,22 @@ export class SqliteSessionPersistence extends SessionPersistence {
 
   async flush(): Promise<void> { await this.sqlite.flush() }
 
+  async delete(id: SessionId): Promise<boolean> {
+    await this.start()
+    const deletedSqlite = await this.sqlite.delete(id)
+    let deletedMarker = false
+    try {
+      await rm(this.markerPath(id))
+      deletedMarker = true
+      await this.syncDirectory()
+    } catch (error: unknown) {
+      if (!isAbsent(error)) throw error
+    }
+    this.publishedRoutes.delete(id)
+    const deletedJsonl = await this.jsonl.delete(id)
+    return deletedSqlite || deletedMarker || deletedJsonl
+  }
+
   /**
    * Reclaim unused SQLite pages and truncate the WAL on an isolated worker connection.
    *

@@ -32,10 +32,18 @@ export interface PrefillSavingsView {
   selectorCalls: number
   /** Net tokens whose prompt processing the prefill avoided after selection cost; never negative. */
   savedTokens: number
+  /** Signed net balance (`reusedTokens - injectedTokens - selectorTokens`); negative before break-even. */
+  netTokens: number
   /** {@link savedTokens} at the configured uncached prompt throughput. */
   savedMs: number
   /** Uncached prompt throughput the saved time assumes, in tokens per second. */
   tokensPerSecond: number
+  /** Wall-clock duration of the latest settled assistant step, or null before any settlement. */
+  lastStepMs: number | null
+  /** Cumulative wall-clock duration across settled assistant steps. */
+  totalModelMs: number
+  /** Measured cold prompt+output throughput in tokens/sec from uncached settlements, or null. */
+  measuredTokensPerSecond: number | null
 }
 
 /** One file whose contents the visible prefill snapshot carries. */
@@ -112,6 +120,8 @@ export type PrefillModelExchangeKind =
 export interface PrefillModelExchangeView {
   /** Session event sequence number for stable ordering. */
   seq: number
+  /** Wall-clock epoch milliseconds when the event was recorded. */
+  timestamp: number
   /** Direction and kind of exchange. */
   kind: PrefillModelExchangeKind
   /** Turn number when known, or null. */
@@ -134,6 +144,8 @@ export interface PrefillModelExchangeView {
   inputTokens: number | null
   /** Reported output tokens when available, or null. */
   outputTokens: number | null
+  /** Measured latency in milliseconds for selector or assistant output, or null. */
+  durationMs: number | null
 }
 
 /** Network scope of the active inference endpoint. */

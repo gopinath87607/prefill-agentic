@@ -206,6 +206,23 @@ export abstract class AttachmentStore extends Service {
   }
 
   /**
+   * Delete stored objects whose ids are in `candidateIds` and absent from
+   * `referencedIds`. Backends that do not own garbage-collectible local files
+   * keep this default no-op.
+   * @param candidateIds - attachment ids collected from a deleted session.
+   * @param referencedIds - attachment ids still referenced by remaining sessions.
+   * @returns number of unreferenced objects removed.
+   */
+  deleteUnreferencedObjects(
+    candidateIds: ReadonlySet<string>,
+    referencedIds: ReadonlySet<string>,
+  ): Promise<number> {
+    void candidateIds
+    void referencedIds
+    return Promise.resolve(0)
+  }
+
+  /**
    * Durably commit one file byte-for-byte before its owning session event is
    * appended. Files carry no admission limits: any byte content and length is
    * accepted, and the stored object is the exact submitted bytes. Backends

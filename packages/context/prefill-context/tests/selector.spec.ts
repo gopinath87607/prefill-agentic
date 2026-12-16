@@ -568,6 +568,19 @@ describe('selection output parsing', () => {
     )).toEqual({ files: [{ path: 'a.ts', reason: 'why' }], dropped: 3 })
   })
 
+  it('extracts a JSON object even when surrounding prose contains braces', () => {
+    expect(parseSelectionOutput(
+      'Note {ignore this}: ```json\n{"files":[{"path":"b.ts","reason":"needed"}]}\n``` and {tail}',
+      allowed,
+      2,
+    )).toEqual({ files: [{ path: 'b.ts', reason: 'needed' }], dropped: 0 })
+    expect(parseSelectionOutput(
+      'Leading {prose} then {"files":[{"path":"a.ts","reason":"brace } in reason"}]} end {more}',
+      allowed,
+      2,
+    )).toEqual({ files: [{ path: 'a.ts', reason: 'brace } in reason' }], dropped: 0 })
+  })
+
   it('defaults a non-string reason and bounds a long one', () => {
     expect(parseSelectionOutput('{"files":[{"path":"a.ts","reason":5}]}', allowed, 2)!.files[0]!.reason)
       .toBe('selected')

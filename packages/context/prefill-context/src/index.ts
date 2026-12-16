@@ -86,7 +86,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   let viewValue: PrefillSavingsView | undefined
   await ctx.sessionProjections.register({
     key: PREFILL_PROJECTION_KEY,
-    stateVersion: 4,
+    stateVersion: 5,
     stateSchema: prefillAccountingStateSchema,
     init: initPrefillAccountingState,
     apply: (state, event) => applyPrefillAccountingEvent(state, event, resolved.charsPerToken),
@@ -111,7 +111,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   let ledgerValue: PrefillLedgerView | undefined
   const ledger = await ctx.sessionProjections.register({
     key: PREFILL_LEDGER_PROJECTION_KEY,
-    stateVersion: 3,
+    stateVersion: 4,
     stateSchema: prefillLedgerStateSchema,
     init: initPrefillLedgerState,
     apply: applyPrefillLedgerEvent,
@@ -135,6 +135,7 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
   })
 
   const promptFibers = new Map<Agent, ReturnType<Context['inject']>>()
+  const baselineUnselected = new Map<string, ReadonlySet<string>>()
   const installGuidance = (agent: Agent): void => {
     if (!resolved.guidance || !isEligible(agent, resolved) || promptFibers.has(agent)) return
     const fiber = agent.ctx.inject(['systemPrompt'], (scope) => {
@@ -159,9 +160,11 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
     installGuidance(agent)
   })
   ctx.on('agent/disposed', ({ agent }) => {
+    baselineUnselected.delete(agent.session.id)
     disposeGuidance(agent)
   })
   ctx.effect(() => async () => {
+    baselineUnselected.clear()
     const fibers = [...promptFibers.values()]
     promptFibers.clear()
     await Promise.all(fibers.map(fiber => fiber.dispose()))
@@ -200,6 +203,8 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       if (selected.selection === 'model') selection = selected.files
       ctx.fiber.assertActive()
     }
+    const unselectedAtBaseline = rebaseline ? undefined : baselineUnselected.get(agent.session.id)
+    const skipUntracked = !rebaseline && unselectedAtBaseline === undefined && state.selection?.selection === 'model'
     const prepared = rebaseline
       ? await prepareBaseline(fileSystem, scan, resolved, {
         turn,
@@ -209,9 +214,22 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
       : await prepareDelta(fileSystem, scan, resolved, entries, {
         turn,
         rootDisplay: root.displayPath,
+        ...unselectedAtBaseline === undefined ? {} : { unselectedAtBaseline },
+        ...skipUntracked ? { skipUntracked: true } : {},
       }, signal)
     ctx.fiber.assertActive()
     if (prepared === undefined) return decision
+    if (rebaseline) {
+      if (selection === undefined) {
+        baselineUnselected.delete(agent.session.id)
+      } else {
+        const selectedPaths = new Set(selection.map(file => file.path))
+        baselineUnselected.set(
+          agent.session.id,
+          new Set(scan.candidates.filter(candidate => !selectedPaths.has(candidate.path)).map(candidate => candidate.path)),
+        )
+      }
+    }
     const source: PrefillContextSource = {
       kind: name,
       scannedTurn: turn,
@@ -311,7 +329,10 @@ function collectRuntimeInfo(ctx: Context, resolved: ResolvedPrefillConfig): Pref
     || process.env['DSH_TELEMETRY_MODE'] === 'DISABLED'
   const registry = ctx.get('registry')
   const hasTelemetryPlugin = registry === undefined ? false : [...registry.values()].some(
-    state => state.name === '@deepseek-ai/dsh-session-telemetry-otel' || state.name === 'session-telemetry-otel',
+    state => state.name === '@deepseek-ai/dsh-session-telemetry-otel'
+      || state.name === 'session-telemetry-otel'
+      || state.name === '@deepseek-ai/dsh-host-product-telemetry-otel'
+      || state.name === '@deepseek-ai/dsh-client-product-analytics',
   )
   return {
     platform: `${platform()} / ${arch()}`,

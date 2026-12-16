@@ -1,5 +1,6 @@
 /** Local durable attachment backend rooted below `DSH_HOME`. @module @deepseek-ai/dsh-attachment-local */
 
+import { readdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
@@ -268,6 +269,51 @@ export class LocalAttachmentStore extends AttachmentStore {
 
   override fileHostPath(ref: FileAttachmentRef): string {
     return storedFilePath(this.root, ref)
+  }
+
+  override async deleteUnreferencedObjects(
+    candidateIds: ReadonlySet<string>,
+    referencedIds: ReadonlySet<string>,
+  ): Promise<number> {
+    const removeIds = new Set<string>()
+    for (const id of candidateIds) {
+      if (!referencedIds.has(id) && /^sha256:[a-f0-9]{64}$/.test(id)) removeIds.add(id)
+    }
+    if (removeIds.size === 0) return 0
+    let removed = 0
+    for (const id of removeIds) {
+      const sha = id.slice('sha256:'.length)
+      const prefix = sha.slice(0, 2)
+      for (const target of [
+        join(this.root, 'objects', prefix, sha),
+        join(this.root, 'file-objects', prefix, sha),
+        join(this.root, 'files', prefix, sha),
+      ]) {
+        const existed = await rm(target, { recursive: true, force: true }).then(() => true, () => false)
+        if (existed) removed += 1
+      }
+    }
+    const requestImagesRoot = join(this.cacheRoot, 'request-images')
+    if (referencedIds.size === 0) {
+      await rm(requestImagesRoot, { recursive: true, force: true }).catch((_error: unknown) => {
+        // Cache cleanup is best-effort.
+      })
+      return removed
+    }
+    const buckets = await readdir(requestImagesRoot).catch(() => [] as string[])
+    for (const bucket of buckets) {
+      const bucketDir = join(requestImagesRoot, bucket)
+      const entries = await readdir(bucketDir).catch(() => [] as string[])
+      for (const entry of entries) {
+        if (!entry.endsWith('.src')) continue
+        const srcPath = join(bucketDir, entry)
+        const owner = (await readFile(srcPath, 'utf8').catch(() => '')).trim()
+        if (!removeIds.has(owner)) continue
+        await rm(srcPath, { force: true }).catch((_error: unknown) => { /* best-effort */ })
+        await rm(srcPath.slice(0, -'.src'.length), { force: true }).catch((_error: unknown) => { /* best-effort */ })
+      }
+    }
+    return removed
   }
 
   override async readImageRequest(

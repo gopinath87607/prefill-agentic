@@ -257,6 +257,17 @@ export class SqliteSessionQueryEngine extends SessionQueryEngine {
     ctx.effect(() => {
       return () => this._optionalPersistenceFiber.dispose()
     }, 'sessionQuerySqlite.optionalPersistence')
+    ctx.effect(() => ctx.on('session/deleted', async (sessionId: SessionId) => {
+      if (this._closed) return
+      await this._serialized(undefined, () => {
+        if (this._db === undefined) return Promise.resolve()
+        this._deleteSession('persisted', sessionId)
+        this._deleteSession('live', sessionId)
+        return Promise.resolve()
+      }).catch((error: unknown) => {
+        this.ctx.logger.warn(`session-query-sqlite: failed to delete index rows for "${sessionId}": ${String(error)}`)
+      })
+    }), 'sessionQuerySqlite.sessionDeleted')
     ctx.effect(() => async () => this.close(), 'sessionQuerySqlite.close')
   }
 

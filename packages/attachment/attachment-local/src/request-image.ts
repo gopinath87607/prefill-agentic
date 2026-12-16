@@ -198,7 +198,7 @@ async function verifyRequestImage(
   return { ...image, hasAlpha: detected.hasAlpha }
 }
 
-async function writeCached(path: string, data: Uint8Array): Promise<void> {
+async function writeCached(path: string, data: Uint8Array, sourceAttachmentId: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 })
   const temporary = `${path}.${randomUUID()}.tmp`
   try {
@@ -207,6 +207,9 @@ async function writeCached(path: string, data: Uint8Array): Promise<void> {
   } finally {
     await rm(temporary, { force: true })
   }
+  await writeFile(`${path}.src`, sourceAttachmentId, { mode: 0o600 }).catch((_error: unknown) => {
+    // Sidecar only accelerates targeted cache cleanup on session deletion.
+  })
 }
 
 /**
@@ -237,7 +240,9 @@ export async function readRequestImageFile(
     ? { ...created, hasAlpha: source.hasAlpha }
     : await verifyRequestImage(created, source.hasAlpha))
   signal?.throwIfAborted()
-  if (cached === undefined && version.data !== attachment.data) await writeCached(path, version.data)
+  if (cached === undefined && version.data !== attachment.data) {
+    await writeCached(path, version.data, String(attachment.ref.attachmentId))
+  }
   return {
     variantId,
     attachment: attachment.ref,

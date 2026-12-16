@@ -172,6 +172,18 @@ export interface WorkspacePinValue {
   readonly pinnedSessionIds: readonly SessionId[]
 }
 
+/** Session requested for permanent deletion along with its logs and session-scoped app data. */
+export interface WorkspaceDeleteSessionRequest {
+  readonly sessionId: SessionId
+  /** Stop the Session's running work instead of refusing deletion as `workspace/session-active`. */
+  readonly stopActivity?: boolean
+}
+
+/** Receipt after one Session is permanently deleted (projects/workspaces stay intact). */
+export interface WorkspaceDeleteSessionValue {
+  readonly deleted: true
+}
+
 /** Complete reconnect baseline for Workspace browser state. */
 export interface WorkspaceBaseline {
   readonly items: readonly WorkspaceView[]

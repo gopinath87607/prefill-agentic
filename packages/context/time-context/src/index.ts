@@ -196,10 +196,10 @@ export async function apply(ctx: Context, config: Config): Promise<void> {
         && now >= lastInjection
         && now - lastInjection < refreshIntervalMs) return decision
     }
-    /* v8 ignore next 3 -- every later step follows a recorded injection in the same turn */
+    /* v8 ignore next 3 -- every later step without a prior reading in the session keeps the unavailable marker */
     const previous = step === 1
-      ? state.lastMessageTime ?? undefined
-      : state.lastTurnInjectionTime ?? undefined
+      ? state.lastMessageTime ?? state.lastInjectionTime ?? undefined
+      : state.lastTurnInjectionTime ?? state.lastInjectionTime ?? undefined
     const browser = deriveBrowserTimeZoneContext(decision.messages, state.browserTimeZones)
     const selectedTimeZone = browser.kind === 'resolved' ? browser.timeZone : fallbackTimeZone
     const text = renderText(

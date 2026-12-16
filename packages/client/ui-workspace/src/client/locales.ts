@@ -143,6 +143,15 @@ export const zh = {
   'time.months': '{n}个月',
   'time.years': '{n}年',
   'time.ago': '{t}前',
+  'actions.deleteSession': '永久删除会话',
+  'menu.deleteSession': '删除会话',
+  'deleteSession.title': '永久删除此会话？',
+  'deleteSession.activeTitle': '停止并永久删除此会话？',
+  'deleteSession.desc': '将永久删除“{title}”的聊天记录、日志、未被引用的图片与附件、缓存、搜索索引、溢出文件、定时提醒及该会话的网页/侧栏数据。所有项目/工作区及其磁盘文件都会保留。',
+  'deleteSession.confirm': '永久删除',
+  'deleteSession.stopAndDelete': '停止并永久删除',
+  'deleteSession.pending': '正在永久删除会话…',
+  'toast.sessionDeleted': '会话及其数据已永久删除（项目已保留）',
 } satisfies Record<string, string>
 
 /** The workspace namespace key union. */
@@ -287,6 +296,15 @@ export const en = {
   'time.months': '{n}mo',
   'time.years': '{n}y',
   'time.ago': '{t} ago',
+  'actions.deleteSession': 'Delete session',
+  'menu.deleteSession': 'Delete session',
+  'deleteSession.title': 'Permanently delete this session?',
+  'deleteSession.activeTitle': 'Stop and permanently delete this session?',
+  'deleteSession.desc': 'Permanently delete "{title}" including its history, logs, unreferenced images and attachments, caches, search index, spill files, schedules, and session-scoped web and sidebar data. All projects, workspaces, and project files stay untouched.',
+  'deleteSession.confirm': 'Delete permanently',
+  'deleteSession.stopAndDelete': 'Stop and delete',
+  'deleteSession.pending': 'Deleting session…',
+  'toast.sessionDeleted': 'Session data deleted. All projects were kept.',
 } satisfies Record<WorkspaceKey, string>
 
 /** Japanese copy, checked against the English keys. */
@@ -428,6 +446,15 @@ export const ja = {
   'time.months': '{n}か月',
   'time.years': '{n}年',
   'time.ago': '{t}前',
+  'actions.deleteSession': 'セッションを削除',
+  'menu.deleteSession': 'セッションを削除',
+  'deleteSession.title': 'このセッションを完全に削除しますか？',
+  'deleteSession.activeTitle': '停止してこのセッションを完全に削除しますか？',
+  'deleteSession.desc': '「{title}」の履歴、ログ、未参照の画像と添付ファイル、キャッシュ、検索インデックス、スピルファイル、スケジュール、セッション固有の Web・サイドバーデータを完全に削除します。すべてのプロジェクト／ワークスペースとファイルは保持されます。',
+  'deleteSession.confirm': '完全に削除',
+  'deleteSession.stopAndDelete': '停止して削除',
+  'deleteSession.pending': 'セッションを削除しています…',
+  'toast.sessionDeleted': 'セッションデータを削除しました（プロジェクトは保持されました）。',
 } satisfies Record<keyof typeof en, string>
 
 /** Spanish dictionary, checked against the English keys. */
@@ -569,6 +596,15 @@ export const es = {
   'time.months': '{n}mo',
   'time.years': '{n}y',
   'time.ago': 'Hace {t}',
+  'actions.deleteSession': 'Eliminar sesión',
+  'menu.deleteSession': 'Eliminar sesión',
+  'deleteSession.title': '¿Eliminar esta sesión permanentemente?',
+  'deleteSession.activeTitle': '¿Detener y eliminar esta sesión permanentemente?',
+  'deleteSession.desc': 'Se eliminarán permanentemente "{title}", su historial, registros, imágenes y archivos adjuntos no referenciados, cachés, índice de búsqueda, archivos temporales, tareas programadas y datos web/de barra lateral de la sesión. Todos los proyectos y sus archivos permanecerán intactos.',
+  'deleteSession.confirm': 'Eliminar permanentemente',
+  'deleteSession.stopAndDelete': 'Detener y eliminar',
+  'deleteSession.pending': 'Eliminando sesión…',
+  'toast.sessionDeleted': 'Datos de la sesión eliminados. Todos los proyectos se conservaron.',
 } satisfies Record<keyof typeof en, string>
 
 /** French dictionary, checked against the English keys. */
@@ -710,6 +746,15 @@ export const fr = {
   'time.months': '{n}mo',
   'time.years': '{n}y',
   'time.ago': 'Il y a {t}',
+  'actions.deleteSession': 'Supprimer la session',
+  'menu.deleteSession': 'Supprimer la session',
+  'deleteSession.title': 'Supprimer définitivement cette session ?',
+  'deleteSession.activeTitle': 'Arrêter et supprimer définitivement cette session ?',
+  'deleteSession.desc': 'Supprime définitivement « {title} », son historique, ses journaux, les images et pièces jointes non référencées, caches, index de recherche, fichiers spill, rappels planifiés et données web/latérales propres à la session. Tous les projets et leurs fichiers sont conservés.',
+  'deleteSession.confirm': 'Supprimer définitivement',
+  'deleteSession.stopAndDelete': 'Arrêter et supprimer',
+  'deleteSession.pending': 'Suppression de la session…',
+  'toast.sessionDeleted': 'Données de session supprimées. Tous les projets ont été conservés.',
 } satisfies Record<keyof typeof en, string>
 
 /** German dictionary, checked against the English keys. */
@@ -851,6 +896,15 @@ export const de = {
   'time.months': '{n}mo',
   'time.years': '{n}y',
   'time.ago': 'Vor {t}',
+  'actions.deleteSession': 'Sitzung löschen',
+  'menu.deleteSession': 'Sitzung löschen',
+  'deleteSession.title': 'Diese Sitzung dauerhaft löschen?',
+  'deleteSession.activeTitle': 'Stoppen und diese Sitzung dauerhaft löschen?',
+  'deleteSession.desc': 'Löscht „{title}“ dauerhaft samt Verlauf, Protokollen, nicht referenzierten Bildern und Anhängen, Caches, Suchindex, Spill-Dateien, Zeitplänen sowie sitzungsbezogenen Web- und Seitenleistendaten. Alle Projekte, Arbeitsbereiche und Projektdateien bleiben erhalten.',
+  'deleteSession.confirm': 'Dauerhaft löschen',
+  'deleteSession.stopAndDelete': 'Stoppen und löschen',
+  'deleteSession.pending': 'Sitzung wird gelöscht…',
+  'toast.sessionDeleted': 'Sitzungsdaten gelöscht. Alle Projekte blieben erhalten.',
 } satisfies Record<keyof typeof en, string>
 
 /** Russian dictionary, checked against the English keys. */
@@ -992,6 +1046,15 @@ export const ru = {
   'time.months': '{n}mo',
   'time.years': '{n}y',
   'time.ago': '{t} назад',
+  'actions.deleteSession': 'Удалить сеанс',
+  'menu.deleteSession': 'Удалить сеанс',
+  'deleteSession.title': 'Удалить этот сеанс навсегда?',
+  'deleteSession.activeTitle': 'Остановить и удалить этот сеанс навсегда?',
+  'deleteSession.desc': 'Безвозвратно удаляет «{title}», его историю, журналы, неиспользуемые изображения и вложения, кэши, поисковый индекс, временные файлы, расписания и данные веб-панели/боковой панели сеанса. Все проекты и их файлы останутся нетронутыми.',
+  'deleteSession.confirm': 'Удалить навсегда',
+  'deleteSession.stopAndDelete': 'Остановить и удалить',
+  'deleteSession.pending': 'Удаление сеанса…',
+  'toast.sessionDeleted': 'Данные сеанса удалены. Все проекты сохранены.',
 } satisfies Record<keyof typeof en, string>
 
 /** Portuguese dictionary, checked against the English keys. */
@@ -1133,4 +1196,13 @@ export const pt = {
   'time.months': '{n} mês',
   'time.years': '{n}s',
   'time.ago': '{t} atrás',
+  'actions.deleteSession': 'Excluir sessão',
+  'menu.deleteSession': 'Excluir sessão',
+  'deleteSession.title': 'Excluir esta sessão permanentemente?',
+  'deleteSession.activeTitle': 'Parar e excluir esta sessão permanentemente?',
+  'deleteSession.desc': 'Exclui permanentemente "{title}", incluindo histórico, logs, imagens e anexos não referenciados, caches, índice de busca, arquivos spill, agendamentos e dados web/da barra lateral da sessão. Todos os projetos, workspaces e arquivos permanecem intactos.',
+  'deleteSession.confirm': 'Excluir permanentemente',
+  'deleteSession.stopAndDelete': 'Parar e excluir',
+  'deleteSession.pending': 'Excluindo sessão…',
+  'toast.sessionDeleted': 'Dados da sessão excluídos. Todos os projetos foram mantidos.',
 } satisfies Record<keyof typeof en, string>

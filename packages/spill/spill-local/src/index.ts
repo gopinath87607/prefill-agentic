@@ -10,15 +10,17 @@
  */
 
 import { Context } from '@deepseek-ai/cordis'
+import { rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import z from '@deepseek-ai/schemastery'
 import { type SpillLocator, SpillStore } from '@deepseek-ai/dsh-spill'
 import { brandString } from '@deepseek-ai/dsh-brand'
 import type { SaveTextSpill, SpillRef } from '@deepseek-ai/dsh-spill'
+import type { SessionId } from '@deepseek-ai/dsh-session'
 import { gatherSweepRoots, sweepSpillRoots } from './cleanup.ts'
 import type { SweepRoot, WarnFn } from './cleanup.ts'
-import { privateRoot, saveTextFile } from './store.ts'
+import { privateRoot, saveTextFile, sessionDir } from './store.ts'
 
 export { discoverDefaultRoots, sweepSpillRoots } from './cleanup.ts'
 export type { SweepOptions, SweepRoot, WarnFn } from './cleanup.ts'
@@ -98,6 +100,13 @@ export class LocalSpillStore extends SpillStore {
         const warn: WarnFn = (message) => { this.ctx.logger.warn(message) }
         this.cleanup = this.runCleanup(warn)
       }
+      yield ctx.on('session/deleted', async (sessionId: SessionId) => {
+        try {
+          await rm(sessionDir(this.root, sessionId), { recursive: true, force: true })
+        } catch (error: unknown) {
+          this.ctx.logger.warn(`spill-local: failed to delete spill dir for "${sessionId}": ${String(error)}`)
+        }
+      })
       yield async () => { await this.cleanup }
     }.bind(this), 'spill-local cleanup sweep')
   }

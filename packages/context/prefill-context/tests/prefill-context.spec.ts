@@ -568,8 +568,12 @@ describe('workspace snapshots', () => {
       selectorTokens: 0,
       selectorCalls: 0,
       savedTokens: 0,
+      netTokens: -injected,
       savedMs: 0,
       tokensPerSecond: 500,
+      lastStepMs: null,
+      totalModelMs: 0,
+      measuredTokensPerSecond: null,
     })
     expect(values().prefillLedger).toMatchObject({
       root: cwd,
@@ -614,8 +618,12 @@ describe('workspace snapshots', () => {
       selectorTokens: 0,
       selectorCalls: 0,
       savedTokens: 0,
+      netTokens: -injected,
       savedMs: 0,
       tokensPerSecond: 500,
+      lastStepMs: null,
+      totalModelMs: 0,
+      measuredTokensPerSecond: null,
     })
 
     settle(subject, { inputTokens: 3, outputTokens: 1, cacheReadTokens: injected })
@@ -626,8 +634,12 @@ describe('workspace snapshots', () => {
       selectorTokens: 0,
       selectorCalls: 0,
       savedTokens: 0,
+      netTokens: 0,
       savedMs: 0,
       tokensPerSecond: 500,
+      lastStepMs: null,
+      totalModelMs: 0,
+      measuredTokensPerSecond: null,
     })
 
     settle(subject, { inputTokens: 3, outputTokens: 1, cacheReadTokens: injected })
@@ -638,8 +650,12 @@ describe('workspace snapshots', () => {
       selectorTokens: 0,
       selectorCalls: 0,
       savedTokens: injected,
+      netTokens: injected,
       savedMs: injected * 2,
       tokensPerSecond: 500,
+      lastStepMs: null,
+      totalModelMs: 0,
+      measuredTokensPerSecond: null,
     })
     // An unrelated event keeps the accounting, and therefore the view, unchanged.
     subject.append('turn/start', { turn: 2 })
@@ -650,8 +666,12 @@ describe('workspace snapshots', () => {
       selectorTokens: 0,
       selectorCalls: 0,
       savedTokens: injected,
+      netTokens: injected,
       savedMs: injected * 2,
       tokensPerSecond: 500,
+      lastStepMs: null,
+      totalModelMs: 0,
+      measuredTokensPerSecond: null,
     })
   })
 
@@ -822,7 +842,46 @@ describe('model-driven selection', () => {
       selectorCalls: 1,
       selectorTokens: 10 + chosen.length,
     })
+
+    // Turn 2 must NOT dump `a.ts` (which was present at baseline but not chosen by the model).
+    agent.followup(createUserMessage({
+      content: [{ type: 'text', text: 'follow up' }],
+      source: { kind: 'user' },
+    }))
+    await agent.whenIdle()
+    expect(adapter.requests).toHaveLength(3)
+    expect(requestText(adapter.requests[2]!)).not.toContain('--- FILE: a.ts ---')
+
     await ctx?.fiber.dispose()
+    ctx = undefined
+  })
+
+  it('ranks source files ahead of docs and dotfiles and excludes build noise directories', async () => {
+    const cwd = await workspace({
+      '.editorconfig': 'root = true\n',
+      'docs/guide.md': 'guide\n',
+      'README.md': 'readme\n',
+      'src/app.ts': 'export const app = 1\n',
+      '.dsh-build/cache.json': '{}\n',
+      '.artifacts/out.json': '{}\n',
+    })
+    ctx = new Context()
+    await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
+    await ctx.plugin(prefillContext, { budgetTokens: 4096, selection: 'deterministic' })
+    const subject = session(cwd)
+    openTurn(subject, 1)
+
+    const result = await decide(ctx, sessionAgent(subject), 1, 1, SIGNAL, [])
+    if (result.kind === 'reject') throw new Error('expected pre-step messages')
+    const text = result.messages
+      .map(message => message.content.flatMap(block => block.type === 'text' ? [block.text] : []).join(''))
+      .join('\n')
+    expect(text).not.toContain('.dsh-build/cache.json')
+    expect(text).not.toContain('.artifacts/out.json')
+    expect(text.indexOf('--- FILE: README.md ---')).toBeLessThan(text.indexOf('--- FILE: docs/guide.md ---'))
+    expect(text.indexOf('--- FILE: src/app.ts ---')).toBeLessThan(text.indexOf('--- FILE: docs/guide.md ---'))
+    expect(text.indexOf('--- FILE: docs/guide.md ---')).toBeLessThan(text.indexOf('--- FILE: .editorconfig ---'))
+    await ctx.fiber.dispose()
     ctx = undefined
   })
 

@@ -340,9 +340,10 @@ describe('durable step context', () => {
     vi.setSystemTime(BASE + interval)
     await fire(ctx, resumedAgent, 2, 2)
 
+    const expectedElapsed = interval === 600_000 ? '10m 0s' : '1s'
     expect(contextTexts(resumed)).toHaveLength(2)
     expect(contextTexts(resumed)[1]).toContain(
-      'Elapsed since the preceding step context: unavailable.',
+      `Elapsed since the preceding step context: ${expectedElapsed}.`,
     )
   })
 

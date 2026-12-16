@@ -1311,6 +1311,62 @@ export class SqliteStore {
   }
 
   /**
+   * Close any open handles for `id` and remove its session row plus any
+   * segments, events, and cold archives no longer reachable from another session.
+   * @param id - selected Session identity.
+   * @returns `true` when pending state or a stored session row was deleted.
+   */
+  async delete(id: SessionId): Promise<boolean> {
+    this.check()
+    const matching = [...this.handles].filter(handle => handle.id === id)
+    for (const handle of matching) {
+      try {
+        await handle.close()
+      } catch (_error: unknown) {
+        // Deletion discards this session's state immediately afterwards.
+      }
+    }
+    const hadPending = this.pendingCreates.delete(id)
+    this.creating.delete(id)
+    this.chains.delete(id)
+    if (!await this.exists()) return matching.length > 0 || hadPending
+    const db = await this.database()
+    let deletedRow = false
+    const orphanArchives: string[] = []
+    await this.commit(db, () => {
+      const existing = db.prepare('SELECT session_key FROM sessions WHERE session_id = ?').get(id)
+      if (existing === undefined) return
+      deletedRow = true
+      db.exec('PRAGMA defer_foreign_keys = ON')
+      db.prepare('DELETE FROM sessions WHERE session_id = ?').run(id)
+      const orphanRows = db.prepare(
+        'SELECT segment_id FROM segments WHERE segment_id NOT IN (SELECT member_id FROM segment_paths WHERE segment_id IN (SELECT head_segment_id FROM sessions))',
+      ).all() as Array<{ segment_id: number }>
+      if (orphanRows.length > 0) {
+        db.exec('DROP TRIGGER IF EXISTS events_no_delete')
+        db.exec('DROP TRIGGER IF EXISTS paths_no_delete')
+        try {
+          const orphanIds = orphanRows.map(row => row.segment_id)
+          const placeholders = orphanIds.map(() => '?').join(', ')
+          const archives = db.prepare(
+            `SELECT archive FROM cold_segments WHERE segment_id IN (${placeholders})`,
+          ).all(...orphanIds) as Array<{ archive: string }>
+          for (const row of archives) orphanArchives.push(row.archive)
+          db.prepare(`DELETE FROM cold_segments WHERE segment_id IN (${placeholders})`).run(...orphanIds)
+          db.prepare(`DELETE FROM events WHERE segment_id IN (${placeholders})`).run(...orphanIds)
+          db.prepare(`DELETE FROM segment_paths WHERE segment_id IN (${placeholders}) OR member_id IN (${placeholders})`).run(...orphanIds, ...orphanIds)
+          db.prepare(`DELETE FROM segments WHERE segment_id IN (${placeholders})`).run(...orphanIds)
+        } finally {
+          db.exec("CREATE TRIGGER paths_no_delete BEFORE DELETE ON segment_paths BEGIN SELECT RAISE(ABORT, 'segment ancestry is immutable'); END")
+          db.exec("CREATE TRIGGER events_no_delete BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'events are append-only'); END")
+        }
+      }
+    })
+    for (const archive of orphanArchives) await this.removeArchive(archive)
+    return matching.length > 0 || hadPending || deletedRow
+  }
+
+  /**
    * Observe metadata without querying any event payloads.
    * @param id - selected Session identity.
    * @param signal - optional cancellation.

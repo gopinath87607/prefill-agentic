@@ -26,6 +26,7 @@ import { ApiSessionList } from './list.ts'
 import { SessionSkillCatalog } from './skill-catalog.ts'
 import { SessionMediaReferences } from './media-references.ts'
 import { ArchivedSessionGate } from './archived-session-gate.ts'
+import { SessionDeletionCleanup } from './session-deletion.ts'
 import type {
   SessionAttachmentRequest,
   SessionAttachmentValue,
@@ -153,6 +154,7 @@ export class SessionController extends TypertRemoteService {
     // until it is restored; what it still runs is stopped by the owners that
     // answer the Workspace registry's archive-admission events.
     ctx.plugin(ArchivedSessionGate)
+    ctx.plugin(SessionDeletionCleanup)
 
     ctx.on('session/created', (session) => {
       ctx.emit('api-session/added', this.listState.summaryFor(session))

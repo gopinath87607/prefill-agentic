@@ -109,6 +109,12 @@ export const zh = {
   'exchanges.tools': '工具：{tools}',
   'exchanges.payload': '查看发送内容 / 输出',
   'exchanges.thinking': '查看思考过程',
+  'savings.net': '净收益令牌',
+  'savings.lastStep': '上一步耗时',
+  'savings.totalTime': '模型总耗时',
+  'savings.measuredRate': '实测冷启动速度',
+  'savings.rateValue': '{rate} 令牌/秒',
+  'savings.netNote': '净值为负表示缓存复用尚未抵消预填充与选择调用的开销。',
 } satisfies Record<string, string>
 
 /** The prefill namespace key union. */
@@ -215,6 +221,12 @@ export const en = {
   'exchanges.tools': 'Tools: {tools}',
   'exchanges.payload': 'View payload / output',
   'exchanges.thinking': 'View thinking',
+  'savings.net': 'Net balance',
+  'savings.lastStep': 'Last step time',
+  'savings.totalTime': 'Total model time',
+  'savings.measuredRate': 'Measured cold speed',
+  'savings.rateValue': '{rate} tok/s',
+  'savings.netNote': 'Negative net balance means cache reuse has not yet broken even with prefill and selection cost.',
 } satisfies Record<PrefillKey, string>
 
 /** Japanese copy, checked against the English keys. */
@@ -318,6 +330,12 @@ export const ja = {
   'exchanges.tools': 'ツール: {tools}',
   'exchanges.payload': '送信内容 / 出力を表示',
   'exchanges.thinking': '思考内容を表示',
+  'savings.net': '正味バランス',
+  'savings.lastStep': '直前ステップ時間',
+  'savings.totalTime': 'モデル合計時間',
+  'savings.measuredRate': '実測コールド速度',
+  'savings.rateValue': '{rate} tok/s',
+  'savings.netNote': '正味が負の場合、キャッシュ再利用はまだプリフィルと選択コストを回収していません。',
 } satisfies Record<keyof typeof en, string>
 
 /** Spanish dictionary, checked against the English keys. */
@@ -421,6 +439,12 @@ export const es = {
   'exchanges.tools': 'Herramientas: {tools}',
   'exchanges.payload': 'Ver contenido / salida',
   'exchanges.thinking': 'Ver razonamiento',
+  'savings.net': 'Balance neto',
+  'savings.lastStep': 'Último paso',
+  'savings.totalTime': 'Tiempo total del modelo',
+  'savings.measuredRate': 'Velocidad en frío medida',
+  'savings.rateValue': '{rate} tok/s',
+  'savings.netNote': 'Un balance neto negativo indica que la reutilización de caché aún no compensa el coste de prellenado y selección.',
 } satisfies Record<keyof typeof en, string>
 
 /** French dictionary, checked against the English keys. */
@@ -524,6 +548,12 @@ export const fr = {
   'exchanges.tools': 'Outils : {tools}',
   'exchanges.payload': 'Voir le contenu / la sortie',
   'exchanges.thinking': 'Voir la réflexion',
+  'savings.net': 'Solde net',
+  'savings.lastStep': 'Dernière étape',
+  'savings.totalTime': 'Temps total modèle',
+  'savings.measuredRate': 'Vitesse à froid mesurée',
+  'savings.rateValue': '{rate} tok/s',
+  'savings.netNote': 'Un solde net négatif signifie que la réutilisation du cache ne compense pas encore le coût du préremplissage et de la sélection.',
 } satisfies Record<keyof typeof en, string>
 
 /** German dictionary, checked against the English keys. */
@@ -627,6 +657,12 @@ export const de = {
   'exchanges.tools': 'Werkzeuge: {tools}',
   'exchanges.payload': 'Inhalt / Ausgabe anzeigen',
   'exchanges.thinking': 'Gedankengang anzeigen',
+  'savings.net': 'Nettobilanz',
+  'savings.lastStep': 'Letzter Schritt',
+  'savings.totalTime': 'Modellzeit gesamt',
+  'savings.measuredRate': 'Gemessene Kaltgeschwindigkeit',
+  'savings.rateValue': '{rate} tok/s',
+  'savings.netNote': 'Eine negative Nettobilanz bedeutet, dass die Cache-Wiederverwendung die Vorabfüllungs- und Auswahlkosten noch nicht ausgeglichen hat.',
 } satisfies Record<keyof typeof en, string>
 
 /** Russian dictionary, checked against the English keys. */
@@ -730,6 +766,12 @@ export const ru = {
   'exchanges.tools': 'Инструменты: {tools}',
   'exchanges.payload': 'Показать запрос / вывод',
   'exchanges.thinking': 'Показать рассуждения',
+  'savings.net': 'Чистый баланс',
+  'savings.lastStep': 'Последний шаг',
+  'savings.totalTime': 'Общее время модели',
+  'savings.measuredRate': 'Измеренная скорость',
+  'savings.rateValue': '{rate} tok/s',
+  'savings.netNote': 'Отрицательный баланс означает, что повторное использование кэша ещё не окупило затраты на предзаполнение и выбор.',
 } satisfies Record<keyof typeof en, string>
 
 /** Portuguese dictionary, checked against the English keys. */
@@ -833,4 +875,10 @@ export const pt = {
   'exchanges.tools': 'Ferramentas: {tools}',
   'exchanges.payload': 'Ver conteúdo / saída',
   'exchanges.thinking': 'Ver raciocínio',
+  'savings.net': 'Saldo líquido',
+  'savings.lastStep': 'Última etapa',
+  'savings.totalTime': 'Tempo total do modelo',
+  'savings.measuredRate': 'Velocidade fria medida',
+  'savings.rateValue': '{rate} tok/s',
+  'savings.netNote': 'Saldo líquido negativo indica que a reutilização de cache ainda não compensou o custo de pré-preenchimento e seleção.',
 } satisfies Record<keyof typeof en, string>

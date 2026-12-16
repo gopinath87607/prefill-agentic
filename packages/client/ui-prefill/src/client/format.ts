@@ -77,3 +77,26 @@ export function formatCacheHit(cacheReadTokens: number, promptTokens: number, t:
   if (cacheReadTokens >= promptTokens) return formatPercent(100, t)
   return formatPercent(Math.min(99.9, cacheReadTokens / promptTokens * 100), t)
 }
+
+/**
+ * Signed token count preserving an explicit `+` for positive net gains.
+ * @param value - signed integer.
+ * @returns signed decimal text.
+ */
+export function formatSignedCount(value: number): string {
+  if (value > 0) return `+${String(value)}`
+  return String(value)
+}
+
+/**
+ * Local wall-clock `HH:MM:SS` timestamp for one recorded exchange.
+ * @param epochMs - epoch milliseconds.
+ * @returns zero-padded time string.
+ */
+export function formatTimestamp(epochMs: number): string {
+  const date = new Date(epochMs)
+  const hh = String(date.getHours()).padStart(2, '0')
+  const mm = String(date.getMinutes()).padStart(2, '0')
+  const ss = String(date.getSeconds()).padStart(2, '0')
+  return `${hh}:${mm}:${ss}`
+}

@@ -15,7 +15,7 @@
   name: '@deepseek-ai/dsh-prefill-context'
   disabled: false
   config:
-    budgetTokens: 400000
+    budgetTokens: 200000
     deltaBudgetTokens: 16000
     charsPerToken: 3.4
     # One file larger than this is skipped by estimated tokens, so a generated
@@ -31,11 +31,14 @@
     # Put the baseline ahead of the first prompt and keep the newest user
     # message last in the request.
     position: before
-    # Subagents get their own narrow tasks; repeating the 400k baseline in
+    # Subagents get their own narrow tasks; repeating a large baseline in
     # every delegation would multiply cold prefills. They still read files
     # with their tools.
     agents: main
     guidance: true
+    # Give the model selector enough manifest budget to inspect real source
+    # directories rather than stopping at top-level files.
+    selectorInputTokens: 32000
     # The selector is a real generation on the same engine. Even with its
     # least reasoning effort selected, a full 2,048-token answer takes about
     # 130 s at the measured ~16 output tokens/s, before prompt processing and
@@ -45,37 +48,24 @@
     # prompt rate, not the ~430 tokens/s append rate: reuse avoids the cold
     # processing of the prefix it serves.
     promptTokensPerSecond: 1000
-    # A configured list replaces the built-in defaults rather than extending
-    # them, so the defaults are repeated here; append workspace-specific
-    # patterns at the end. Keep this list in sync with
-    # DEFAULT_EXCLUDED_FILE_PATTERNS in src/config.ts.
-    excludedFilePatterns:
-      - '.env*'
-      - '!.env.example'
-      - '*.pem'
-      - '*.key'
-      - '*.crt'
-      - '*.p12'
-      - '*.pfx'
-      - '*.jks'
-      - '*.keystore'
-      - '*.secret'
-      - '*.secrets'
-      - 'id_rsa*'
-      - 'id_ed25519*'
-      - '*.lock'
-      - '*-lock.json'
-      - '*-lock.yaml'
-      - 'npm-shrinkwrap.json'
-      - '*.min.js'
-      - '*.min.css'
-      - '*.map'
-      - '*.generated.*'
+    # Inherit the built-in excludedDirectories, excludedFileNames, and
+    # excludedFilePatterns from @deepseek-ai/dsh-prefill-context so new secret
+    # and build-artifact exclusions apply automatically without drift.
 
-# Full-privacy hardening: disable outbound telemetry, cloud session logs,
-# cloud plugin inventory, and cloud DeepSeek API routes so every prompt, file
-# snapshot, and model output stays on your configured local/private engine.
+# Full-privacy hardening: disable ALL outbound telemetry, analytics, feedback,
+# account/notification polling, cloud session logs, cloud plugin inventory,
+# outbound web tools, and cloud DeepSeek API routes so zero user interactions,
+# prompts, file snapshots, images, or outputs leave your configured engine.
+- id: otel
+  disabled: true
+
 - id: session-telemetry-otel
+  disabled: true
+
+- id: desktop-product-telemetry
+  disabled: true
+
+- id: product-analytics
   disabled: true
 
 - id: session-log-deepseek
@@ -84,10 +74,43 @@
 - id: plugin-package-inventory-deepseek
   disabled: true
 
+- id: command-feedback
+  disabled: true
+
+- id: message-feedback
+  disabled: true
+
+- id: ui-message-feedback
+  disabled: true
+
+- id: deepseek-account
+  disabled: true
+
+- id: deepseek-auth
+  disabled: true
+
+- id: cli-account
+  disabled: true
+
+- id: ui-settings-account
+  disabled: true
+
+- id: ui-account-notifications
+  disabled: true
+
+- id: ui-settings-session-log
+  disabled: true
+
+- id: ui-settings-web-search
+  disabled: true
+
 - id: web-search-deepseek
   disabled: true
 
 - id: web-deepseek-api
+  disabled: true
+
+- id: web-fetch-http
   disabled: true
 
 - id: llm-deepseek

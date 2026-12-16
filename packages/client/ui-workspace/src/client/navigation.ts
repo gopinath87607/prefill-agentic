@@ -116,6 +116,13 @@ export interface UiWorkspace {
    */
   unpinSession(sessionId: SessionId): Promise<void>
   /**
+   * Permanently delete a Session, its logs, and its session-scoped client/app
+   * data while keeping all Workspaces and project files intact.
+   * @param sessionId - Session to delete permanently.
+   * @param options - `stopActivity` asks the Host to stop running work first.
+   */
+  deleteSession(sessionId: SessionId, options?: { readonly stopActivity?: boolean }): Promise<void>
+  /**
    * Archive every unarchived Session of one Workspace and clear the current
    * selection when it is among them. Archives nothing while any of them runs.
    * @param workspaceId - Workspace whose Sessions are archived.
@@ -445,6 +452,12 @@ class UiWorkspaceService extends Service implements UiWorkspace {
     await this.workspaces.unpinSession(sessionId)
   }
 
+  async deleteSession(sessionId: SessionId, options: { readonly stopActivity?: boolean } = {}): Promise<void> {
+    await this.workspaces.deleteSession(sessionId, options)
+    if (this.mainReference?.sessionId === sessionId) this.clearMain()
+    clearSessionBrowserData(sessionId)
+  }
+
   async pickDirectory(): Promise<string | null> {
     const result = await this.directoryPicker.pick()
     if (!result.ok) throw new Error(`directory picker failed: ${result.error.message}`)
@@ -639,6 +652,36 @@ function recentWorkspace(
     }
   }
   return selected
+}
+
+/**
+ * Remove browser `localStorage` keys scoped to one deleted Session without
+ * touching workspace-level or global user preferences.
+ * @param sessionId - permanently deleted Session id.
+ */
+export function clearSessionBrowserData(sessionId: SessionId): void {
+  if (typeof localStorage === 'undefined') return
+  const id = String(sessionId)
+  if (id.length === 0) return
+  try {
+    removeSessionStorageKeys(id)
+  } catch (_error: unknown) {
+    // Restricted storage contexts must not turn a completed Host delete into a failure.
+  }
+}
+
+function removeSessionStorageKeys(id: string): void {
+  const dotSuffix = `.${id}`
+  const colonSuffix = `:${id}`
+  const toRemove: string[] = []
+  for (let index = 0; index < localStorage.length; index += 1) {
+    const key = localStorage.key(index)
+    if (key === null) continue
+    if (key.endsWith(dotSuffix) || key.endsWith(colonSuffix) || key.includes(`.${id}.`) || key.includes(`:${id}:`)) {
+      toRemove.push(key)
+    }
+  }
+  for (const key of toRemove) localStorage.removeItem(key)
 }
 
 export { UiWorkspaceService }

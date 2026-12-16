@@ -350,6 +350,20 @@ export class SessionProjectionCache extends Service {
       this.dirty.delete(session)
     })
 
+    // Permanent session deletion: drop pending timers and remove the cached record.
+    this.ctx.on('session/deleted', async (sessionId: SessionId) => {
+      for (const session of [...this.dirty.keys()]) {
+        if (session.id !== sessionId) continue
+        this.markClean(session)
+        this.dirty.delete(session)
+      }
+      try {
+        await this.requireTable().delete(sessionId)
+      } catch (error: unknown) {
+        this.ctx.logger.warn(`session projection cache: delete for "${sessionId}" failed: ${String(error)}`)
+      }
+    })
+
     // With the plugin (their sessions outlive the cache): clear pending
     // timers and stop accepting new work. The domain-close effect registered
     // in init runs after this disposer and drains already-queued writes, so

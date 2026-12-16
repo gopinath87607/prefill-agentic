@@ -39,6 +39,18 @@ export interface PrepareContext {
    * deterministic shallow-first order, or undefined for deterministic ordering.
    */
   selection?: readonly PrefillSelectionFile[] | undefined
+  /**
+   * Candidate paths that existed during a model-selected baseline but were not
+   * chosen. Later deltas skip them so Turn 2+ only appends genuinely new files
+   * or changes to tracked files.
+   */
+  unselectedAtBaseline?: ReadonlySet<string> | undefined
+  /**
+   * When true (for example after restart of a model-selected session whose
+   * unselected baseline set is no longer in memory), deltas update only
+   * already-tracked files instead of dumping shallow unselected files.
+   */
+  skipUntracked?: boolean | undefined
 }
 
 interface LoadedFile {
@@ -229,6 +241,10 @@ export async function prepareDelta(
   for (const candidate of candidates) {
     signal?.throwIfAborted()
     const previous = ledger.get(candidate.path)
+    if (previous === undefined
+      && (context.skipUntracked === true || context.unselectedAtBaseline?.has(candidate.path) === true)) {
+      continue
+    }
     if (previous !== undefined
       && previous.version !== null
       && candidate.version === previous.version
@@ -385,15 +401,30 @@ async function readCandidate(
 }
 
 /**
- * Deterministic shallow-first order shared by budgeted preparation and the
- * selection manifest: fewer path segments first, then path.
+ * Deterministic source-first, shallow-first order shared by budgeted preparation
+ * and the selection manifest: source/project files come before docs and hidden
+ * dotfiles, then fewer path segments first, then path.
  * @param left - one candidate.
  * @param right - the other candidate.
  * @returns negative when `left` sorts first.
  */
 export function compareCandidates(left: ScanCandidate, right: ScanCandidate): number {
+  const tier = candidateTier(left.path) - candidateTier(right.path)
+  if (tier !== 0) return tier
   const depth = depthOf(left.path) - depthOf(right.path)
   return depth === 0 ? compareStrings(left.path, right.path) : depth
+}
+
+/** Rank real source/project files (0) above docs/translations (1) and hidden dotfiles (2). */
+function candidateTier(path: string): number {
+  const segments = path.split('/')
+  if (segments.some(segment => segment.startsWith('.'))) return 2
+  const lower = path.toLowerCase()
+  const base = segments.at(-1)?.toLowerCase() ?? lower
+  if (lower.startsWith('docs/') || /\.zh\.md$|\.ja\.md$|\.es\.md$|\.fr\.md$|\.de\.md$|\.ru\.md$|\.pt\.md$/.test(base)) {
+    return 1
+  }
+  return 0
 }
 
 function depthOf(path: string): number {

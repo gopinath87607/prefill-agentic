@@ -513,6 +513,28 @@ export class JsonlBackendTracker {
   }
 
   /**
+   * Close any open handles for `id` and drop any pending unmaterialized entry.
+   * @param id - session id to release before deleting its stored directory.
+   * @returns `true` when a handle or pending entry existed for `id`.
+   */
+  async closeAndDrop(id: SessionId): Promise<boolean> {
+    const matching = [...this.openHandles].filter(handle => handle.id === id)
+    const hadPending = this.pending.has(id)
+    const hadWriter = this.writers.has(id)
+    for (const handle of matching) {
+      try {
+        await handle.close()
+      } catch (_error: unknown) {
+        // Deletion discards this session's log immediately afterwards.
+      }
+    }
+    await this.closeCompletion(id)
+    this.writers.delete(id)
+    this.pending.delete(id)
+    return matching.length > 0 || hadPending || hadWriter
+  }
+
+  /**
    * Drain and flush every active write handle — the service-wide durability
    * barrier behind `SessionPersistence.flush`.
    * @throws {AggregateError} naming each session whose flush failed; the

@@ -6,6 +6,7 @@
  */
 
 import { z as zod } from 'zod'
+import { lastAssistantStreamChunk } from '@deepseek-ai/dsh-llm'
 import type {
   ContentBlock, Message, ReasoningEffortId, TokenUsage,
 } from '@deepseek-ai/dsh-llm'
@@ -163,6 +164,16 @@ export interface PrefillAccounting {
   readonly selectorTokens: number
   /** Number of dispatched selection calls whose usage is included in {@link selectorTokens}. */
   readonly selectorCalls: number
+  /** Timestamp of the latest `step/start` event, or null between steps. */
+  readonly stepStartedAt: number | null
+  /** Wall-clock duration of the latest settled assistant step, or null before any settlement. */
+  readonly lastStepMs: number | null
+  /** Cumulative wall-clock duration across settled assistant steps. */
+  readonly totalModelMs: number
+  /** Total tokens processed during uncached (cold) assistant steps with positive duration. */
+  readonly coldTokens: number
+  /** Total wall-clock milliseconds spent on uncached (cold) assistant steps. */
+  readonly coldDurationMs: number
 }
 
 /** Maximum characters retained in one model-send or model-output preview. */
@@ -241,6 +252,8 @@ export interface PrefillLedgerState {
   readonly activeProvider: string | null
   /** Active model id observed from `model/selection`, or null. */
   readonly activeModel: string | null
+  /** Timestamp of the latest `step/start` event, or null between steps. */
+  readonly stepStartedAt: number | null
   /** Recent bounded records of prompts sent to models and outputs received from them. */
   readonly exchanges: readonly PrefillModelExchangeView[]
 }
@@ -316,6 +329,7 @@ const exchangeKindSchema: zod.ZodType<PrefillModelExchangeKind> = zod.union([
 
 const modelExchangeSchema: zod.ZodType<PrefillModelExchangeView> = zod.object({
   seq: zod.number().int().nonnegative(),
+  timestamp: zod.number(),
   kind: exchangeKindSchema,
   turn: zod.number().int().positive().nullable(),
   provider: zod.string().nullable(),
@@ -327,6 +341,7 @@ const modelExchangeSchema: zod.ZodType<PrefillModelExchangeView> = zod.object({
   chars: zod.number().int().nonnegative(),
   inputTokens: zod.number().int().nonnegative().nullable(),
   outputTokens: zod.number().int().nonnegative().nullable(),
+  durationMs: zod.number().int().nonnegative().nullable(),
 }).strict()
 
 const runtimeViewSchema: zod.ZodType<PrefillRuntimeView> = zod.object({
@@ -365,6 +380,11 @@ const accountingSchema = zod.object({
   prefixTokens: zod.number().int().nonnegative(),
   selectorTokens: zod.number().int().nonnegative(),
   selectorCalls: zod.number().int().nonnegative(),
+  stepStartedAt: zod.number().nullable(),
+  lastStepMs: zod.number().int().nonnegative().nullable(),
+  totalModelMs: zod.number().int().nonnegative(),
+  coldTokens: zod.number().int().nonnegative(),
+  coldDurationMs: zod.number().int().nonnegative(),
 })
 
 /** Persisted-state validation for the visible file snapshot. */
@@ -379,6 +399,7 @@ export const prefillLedgerStateSchema: zod.ZodType<PrefillLedgerState> = zod.obj
   pendingSelectionRequest: pendingSelectionRequestSchema.nullable(),
   activeProvider: zod.string().nullable(),
   activeModel: zod.string().nullable(),
+  stepStartedAt: zod.number().nullable(),
   exchanges: zod.array(modelExchangeSchema),
 })
 
@@ -398,8 +419,12 @@ export const prefillSavingsSchema: zod.ZodType<PrefillSavingsView> = zod.object(
   selectorTokens: zod.number().int().nonnegative(),
   selectorCalls: zod.number().int().nonnegative(),
   savedTokens: zod.number().int().nonnegative(),
+  netTokens: zod.number().int(),
   savedMs: zod.number().int().nonnegative(),
   tokensPerSecond: zod.number().positive(),
+  lastStepMs: zod.number().int().nonnegative().nullable(),
+  totalModelMs: zod.number().int().nonnegative(),
+  measuredTokensPerSecond: zod.number().positive().nullable(),
 }).strict()
 
 const selectionViewSchema: zod.ZodType<PrefillSelectionView> = zod.object({
@@ -444,6 +469,11 @@ const EMPTY_ACCOUNTING: PrefillAccounting = {
   prefixTokens: 0,
   selectorTokens: 0,
   selectorCalls: 0,
+  stepStartedAt: null,
+  lastStepMs: null,
+  totalModelMs: 0,
+  coldTokens: 0,
+  coldDurationMs: 0,
 }
 
 /**
@@ -472,6 +502,7 @@ export function initPrefillLedgerState(): PrefillLedgerState {
     pendingSelectionRequest: null,
     activeProvider: null,
     activeModel: null,
+    stepStartedAt: null,
     exchanges: [],
   }
 }
@@ -484,7 +515,7 @@ export function initPrefillAccountingState(): PrefillAccountingState {
   return { root: null, baselineAt: null, messageSeqs: [], accounting: EMPTY_ACCOUNTING }
 }
 
-/** Drop visibility while keeping cumulative injected and reused counts. */
+/** Drop visibility while keeping cumulative counts and timing readings. */
 function clearAccounting(state: PrefillAccountingState): PrefillAccountingState {
   return {
     root: null,
@@ -501,8 +532,22 @@ function textTokens(content: readonly ContentBlock[], charsPerToken: number): nu
   return chars === 0 ? 0 : Math.ceil(chars / charsPerToken)
 }
 
+/** Extract usage from top-level event data or the embedded raw stream record. */
+function usageOf(
+  event: SessionEvent<'assistant/message'> | SessionEvent<'assistant/attempt'>,
+): TokenUsage | undefined {
+  if (event.type === 'assistant/message' && event.data.usage !== undefined) return event.data.usage
+  return lastAssistantStreamChunk(event.data.stream, 'usage')?.usage
+}
+
+/** Elapsed milliseconds since `stepStartedAt`, rounded non-negatively, or null. */
+function elapsedMs(stepStartedAt: number | null, finishedAt: number): number | null {
+  if (stepStartedAt === null) return null
+  return Math.max(0, Math.round(finishedAt - stepStartedAt))
+}
+
 /**
- * Attribute one settled request's cache reads to the prefill prefix.
+ * Attribute one settled request's cache reads and wall-clock latency to prefill accounting.
  *
  * The cached prefix is the previous request's prompt, which held exactly the
  * prefill tokens visible at that settlement. The new prefill message committed
@@ -514,15 +559,44 @@ function textTokens(content: readonly ContentBlock[], charsPerToken: number): nu
  */
 function applyAssistantUsage(
   state: PrefillAccountingState,
-  event: SessionEvent<'assistant/message'>,
+  event: SessionEvent<'assistant/message'> | SessionEvent<'assistant/attempt'>,
 ): PrefillAccountingState {
-  const cacheRead = event.data.usage?.cacheReadTokens ?? 0
-  const { visibleTokens, prefixTokens, reusedTokens } = state.accounting
+  const usage = usageOf(event)
+  const cacheRead = usage?.cacheReadTokens ?? 0
+  const {
+    visibleTokens, prefixTokens, reusedTokens, stepStartedAt, lastStepMs, totalModelMs, coldTokens, coldDurationMs,
+  } = state.accounting
   const credited = reusedTokens + Math.min(cacheRead, prefixTokens)
-  if (credited === reusedTokens && prefixTokens === visibleTokens) return state
+  const nextPrefixTokens = event.type === 'assistant/message' ? visibleTokens : prefixTokens
+  const stepMs = elapsedMs(stepStartedAt, event.time)
+  const nextLastStepMs = stepMs ?? lastStepMs
+  const nextTotalModelMs = stepMs === null ? totalModelMs : totalModelMs + stepMs
+  const isCold = usage !== undefined && stepMs !== null && stepMs > 0 && cacheRead === 0
+  const coldStepTokens = isCold
+    ? (billedInputOf(usage) ?? 0) + usage.outputTokens
+    : 0
+  const nextColdTokens = coldTokens + coldStepTokens
+  const nextColdDurationMs = coldStepTokens > 0 && stepMs !== null ? coldDurationMs + stepMs : coldDurationMs
+  const nextStepStartedAt = event.type === 'assistant/attempt' ? event.time : null
+  if (credited === reusedTokens
+    && nextPrefixTokens === prefixTokens
+    && nextStepStartedAt === stepStartedAt
+    && nextLastStepMs === lastStepMs
+    && nextTotalModelMs === totalModelMs
+    && nextColdTokens === coldTokens
+    && nextColdDurationMs === coldDurationMs) return state
   return {
     ...state,
-    accounting: { ...state.accounting, reusedTokens: credited, prefixTokens: visibleTokens },
+    accounting: {
+      ...state.accounting,
+      reusedTokens: credited,
+      prefixTokens: nextPrefixTokens,
+      stepStartedAt: nextStepStartedAt,
+      lastStepMs: nextLastStepMs,
+      totalModelMs: nextTotalModelMs,
+      coldTokens: nextColdTokens,
+      coldDurationMs: nextColdDurationMs,
+    },
   }
 }
 
@@ -570,12 +644,13 @@ function billedInputOf(usage: TokenUsage | undefined): number | null {
   return usage.inputTokens + (usage.cacheReadTokens ?? 0) + (usage.cacheWriteTokens ?? 0)
 }
 
-/** Clear visible snapshot fields while preserving recent exchanges and active route. */
+/** Clear visible snapshot fields while preserving recent exchanges, route, and step start time. */
 function clearSnapshot(state: PrefillLedgerState): PrefillLedgerState {
   return {
     ...initPrefillLedgerState(),
     activeProvider: state.activeProvider,
     activeModel: state.activeModel,
+    stepStartedAt: state.stepStartedAt,
     exchanges: state.exchanges,
   }
 }
@@ -593,6 +668,14 @@ function clearSnapshot(state: PrefillLedgerState): PrefillLedgerState {
  * @returns the next state, or the same reference when the event is unrelated.
  */
 export function applyPrefillLedgerEvent(state: PrefillLedgerState, event: SessionEvent): PrefillLedgerState {
+  if (event.type === 'step/start') {
+    if (state.stepStartedAt === event.time) return state
+    return { ...state, stepStartedAt: event.time }
+  }
+  if (event.type === 'turn/end') {
+    if (state.stepStartedAt === null) return state
+    return { ...state, stepStartedAt: null }
+  }
   if (event.type === 'model/selection') {
     const provider = event.data.provider
     const model = event.data.model
@@ -611,6 +694,7 @@ export function applyPrefillLedgerEvent(state: PrefillLedgerState, event: Sessio
     }
     const exchange: PrefillModelExchangeView = {
       seq: event.seq,
+      timestamp: event.time,
       kind: 'selector-send',
       turn: event.data.turn,
       provider: event.data.route.provider,
@@ -622,6 +706,7 @@ export function applyPrefillLedgerEvent(state: PrefillLedgerState, event: Sessio
       chars: requestText.length,
       inputTokens: null,
       outputTokens: null,
+      durationMs: null,
     }
     return {
       ...state,
@@ -642,6 +727,7 @@ export function applyPrefillLedgerEvent(state: PrefillLedgerState, event: Sessio
       : `fallback: ${event.data.fallback ?? 'deterministic'}`
     const exchange: PrefillModelExchangeView = {
       seq: event.seq,
+      timestamp: event.time,
       kind: 'selector-output',
       turn: event.data.turn,
       provider: event.data.provider ?? null,
@@ -653,6 +739,7 @@ export function applyPrefillLedgerEvent(state: PrefillLedgerState, event: Sessio
       chars: extracted.text.length + extracted.thinking.length,
       inputTokens: billedInputOf(event.data.usage),
       outputTokens: event.data.usage?.outputTokens ?? null,
+      durationMs: event.data.durationMs ?? null,
     }
     return {
       ...state,
@@ -663,6 +750,7 @@ export function applyPrefillLedgerEvent(state: PrefillLedgerState, event: Sessio
   }
   if (event.type === 'assistant/message') {
     const extracted = extractBlocks(event.data.message.content)
+    const usage = usageOf(event)
     const parts: string[] = []
     if (extracted.toolCalls.length > 0) parts.push(`${String(extracted.toolCalls.length)} tool call(s)`)
     if (extracted.text.trim().length > 0) parts.push(`${String(extracted.text.length)} chars`)
@@ -670,6 +758,7 @@ export function applyPrefillLedgerEvent(state: PrefillLedgerState, event: Sessio
     if (event.data.interrupted === true) parts.push('interrupted')
     const exchange: PrefillModelExchangeView = {
       seq: event.seq,
+      timestamp: event.time,
       kind: 'model-output',
       turn: event.data.turn,
       provider: state.activeProvider,
@@ -679,11 +768,13 @@ export function applyPrefillLedgerEvent(state: PrefillLedgerState, event: Sessio
       thinkingPreview: boundPreview(extracted.thinking),
       toolCalls: extracted.toolCalls,
       chars: extracted.text.length + extracted.thinking.length,
-      inputTokens: billedInputOf(event.data.usage),
-      outputTokens: event.data.usage?.outputTokens ?? null,
+      inputTokens: billedInputOf(usage),
+      outputTokens: usage?.outputTokens ?? null,
+      durationMs: elapsedMs(state.stepStartedAt, event.time),
     }
     return {
       ...state,
+      stepStartedAt: null,
       exchanges: appendExchange(state.exchanges, exchange),
     }
   }
@@ -694,6 +785,7 @@ export function applyPrefillLedgerEvent(state: PrefillLedgerState, event: Sessio
     const extracted = extractBlocks(event.data.content)
     const exchange: PrefillModelExchangeView = {
       seq: event.seq,
+      timestamp: event.time,
       kind: 'prefill-send',
       turn: source.scannedTurn,
       provider: state.activeProvider,
@@ -707,6 +799,7 @@ export function applyPrefillLedgerEvent(state: PrefillLedgerState, event: Sessio
       chars: extracted.text.length,
       inputTokens: null,
       outputTokens: null,
+      durationMs: null,
     }
     if (source.baseline === true) {
       return {
@@ -745,6 +838,7 @@ export function applyPrefillLedgerEvent(state: PrefillLedgerState, event: Sessio
   if (extracted.text.trim().length === 0) return nextState
   const exchange: PrefillModelExchangeView = {
     seq: event.seq,
+    timestamp: event.time,
     kind: 'user-send',
     turn: null,
     provider: nextState.activeProvider,
@@ -756,6 +850,7 @@ export function applyPrefillLedgerEvent(state: PrefillLedgerState, event: Sessio
     chars: extracted.text.length,
     inputTokens: null,
     outputTokens: null,
+    durationMs: null,
   }
   return {
     ...nextState,
@@ -779,7 +874,15 @@ export function applyPrefillAccountingEvent(
   event: SessionEvent,
   charsPerToken: number,
 ): PrefillAccountingState {
-  if (event.type === 'assistant/message') return applyAssistantUsage(state, event)
+  if (event.type === 'step/start') {
+    if (state.accounting.stepStartedAt === event.time) return state
+    return { ...state, accounting: { ...state.accounting, stepStartedAt: event.time } }
+  }
+  if (event.type === 'turn/end') {
+    if (state.accounting.stepStartedAt === null) return state
+    return { ...state, accounting: { ...state.accounting, stepStartedAt: null } }
+  }
+  if (event.type === 'assistant/message' || event.type === 'assistant/attempt') return applyAssistantUsage(state, event)
   if (event.type === 'prefill/selection') return applySelectionUsage(state, event.data)
   if (event.type !== 'user/message') return state
   if (event.data.source.kind === name) {
@@ -792,12 +895,10 @@ export function applyPrefillAccountingEvent(
         baselineAt: event.time,
         messageSeqs: [event.seq],
         accounting: {
+          ...state.accounting,
           visibleTokens: tokens,
           injectedTokens: state.accounting.injectedTokens + tokens,
-          reusedTokens: state.accounting.reusedTokens,
           prefixTokens: 0,
-          selectorTokens: state.accounting.selectorTokens,
-          selectorCalls: state.accounting.selectorCalls,
         },
       }
     }
@@ -889,16 +990,24 @@ export function sameAccounting(left: PrefillAccounting, right: PrefillAccounting
     && left.reusedTokens === right.reusedTokens
     && left.selectorTokens === right.selectorTokens
     && left.selectorCalls === right.selectorCalls
+    && left.lastStepMs === right.lastStepMs
+    && left.totalModelMs === right.totalModelMs
+    && left.coldTokens === right.coldTokens
+    && left.coldDurationMs === right.coldDurationMs
 }
 
 /**
  * Client view of the cumulative prefill accounting.
- * @param accounting - folded prefill token counts.
+ * @param accounting - folded prefill token counts and timing.
  * @param tokensPerSecond - configured uncached prompt throughput.
- * @returns current prefill size, net saved tokens, and their estimated processing time.
+ * @returns current prefill size, net/saved tokens, timing readings, and estimated processing time.
  */
 export function prefillSavingsView(accounting: PrefillAccounting, tokensPerSecond: number): PrefillSavingsView {
-  const savedTokens = Math.max(0, accounting.reusedTokens - accounting.injectedTokens - accounting.selectorTokens)
+  const netTokens = accounting.reusedTokens - accounting.injectedTokens - accounting.selectorTokens
+  const savedTokens = Math.max(0, netTokens)
+  const measuredTokensPerSecond = accounting.coldDurationMs > 0 && accounting.coldTokens > 0
+    ? Math.round((accounting.coldTokens * 1_000 / accounting.coldDurationMs) * 10) / 10
+    : null
   return {
     visibleTokens: accounting.visibleTokens,
     injectedTokens: accounting.injectedTokens,
@@ -906,8 +1015,12 @@ export function prefillSavingsView(accounting: PrefillAccounting, tokensPerSecon
     selectorTokens: accounting.selectorTokens,
     selectorCalls: accounting.selectorCalls,
     savedTokens,
+    netTokens,
     savedMs: Math.round(savedTokens * 1_000 / tokensPerSecond),
     tokensPerSecond,
+    lastStepMs: accounting.lastStepMs,
+    totalModelMs: accounting.totalModelMs,
+    measuredTokensPerSecond,
   }
 }
 

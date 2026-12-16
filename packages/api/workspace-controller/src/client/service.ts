@@ -32,6 +32,20 @@ export class WorkspaceArchiveError extends Error {
   }
 }
 
+/**
+ * Permanent session deletion failed on the Host. `rpcError.code` distinguishes
+ * `workspace/session-active` (whose details name what still runs) from a
+ * missing Session or carrier fault.
+ */
+export class WorkspaceDeleteSessionError extends Error {
+  override readonly name = 'WorkspaceDeleteSessionError'
+
+  /** @param rpcError - Host business or folded carrier failure. */
+  constructor(readonly rpcError: RemoteFailure) {
+    super(`workspace session delete failed: ${rpcError.code}: ${rpcError.message}`)
+  }
+}
+
 /** Bare observable source for the Workspace Controller snapshot. */
 export interface WorkspaceSource {
   /** Read the identity-stable current snapshot. */
@@ -109,6 +123,14 @@ export interface IWorkspaces {
    * @param sessionId - Session to unpin.
    */
   unpinSession(sessionId: SessionId): Promise<void>
+  /**
+   * Permanently delete a Session, its logs, and its session-scoped app data
+   * while preserving every Workspace/project and its files.
+   * @param sessionId - Session to delete permanently.
+   * @param options - `stopActivity` asks the Host to stop running work first.
+   * @throws {WorkspaceDeleteSessionError} when the Host refuses.
+   */
+  deleteSession(sessionId: SessionId, options?: { readonly stopActivity?: boolean }): Promise<void>
   /**
    * Move a Session within one Workspace account.
    * @param workspaceId - owning Workspace.
@@ -188,6 +210,11 @@ export class WorkspaceController extends Service implements IWorkspaces {
   async unpinSession(sessionId: SessionId): Promise<void> {
     const result = await this.model.unpinSession(sessionId)
     if (!result.ok) throw commandError('session unpin', result.error)
+  }
+
+  async deleteSession(sessionId: SessionId, options: { readonly stopActivity?: boolean } = {}): Promise<void> {
+    const result = await this.model.deleteSession(sessionId, options)
+    if (!result.ok) throw new WorkspaceDeleteSessionError(result.error)
   }
 
   async insertSessionBefore(

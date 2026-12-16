@@ -28,6 +28,8 @@ import {
   formatCount,
   formatDuration,
   formatPercent,
+  formatSignedCount,
+  formatTimestamp,
   type PrefillTranslate,
 } from './format.ts'
 import css from './PrefillDashboard.module.css'
@@ -109,9 +111,22 @@ function SavingsReadings({ savings, fileCount, t }: {
         <Tile label={t('savings.selectorCalls')} value={formatCount(savings.selectorCalls)} />
         <Tile label={t('savings.selectorTokens')} value={formatCount(savings.selectorTokens)} />
         <Tile label={t('savings.saved')} value={formatCount(savings.savedTokens)} />
+        <Tile label={t('savings.net')} value={formatSignedCount(savings.netTokens)} />
         <Tile label={t('savings.time')} value={formatDuration(savings.savedMs, t)} />
+        <Tile
+          label={t('savings.lastStep')}
+          value={savings.lastStepMs === null ? t('value.none') : formatDuration(savings.lastStepMs, t)}
+        />
+        <Tile label={t('savings.totalTime')} value={formatDuration(savings.totalModelMs, t)} />
+        <Tile
+          label={t('savings.measuredRate')}
+          value={savings.measuredTokensPerSecond === null
+            ? t('value.none')
+            : t('savings.rateValue', { rate: formatCount(savings.measuredTokensPerSecond) })}
+        />
       </div>
       <p className={css.note}>{t('savings.note', { rate: formatCount(savings.tokensPerSecond) })}</p>
+      {savings.netTokens < 0 ? <p className={css.note}>{t('savings.netNote')}</p> : null}
       {savings.selectorCalls === 0 ? null : <p className={css.note}>{t('savings.selectorNote')}</p>}
       {savings.reusedTokens === 0 ? <p className={css.note}>{t('savings.pending')}</p> : null}
     </>
@@ -240,7 +255,9 @@ function ExchangesSection({ exchanges, t }: {
             <div className={css.exchangeHeader}>
               <span className={css.exchangeKind}>{t(EXCHANGE_KIND_KEYS[item.kind])}</span>
               <span className={css.exchangeMeta}>
+                {`${formatTimestamp(item.timestamp)} · `}
                 {item.turn === null ? null : `${t('savings.turn', { turn: item.turn })} · `}
+                {item.durationMs === null ? null : `${formatDuration(item.durationMs, t)} · `}
                 {t('exchanges.chars', { count: formatCount(item.chars) })}
               </span>
             </div>
